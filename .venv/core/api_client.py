@@ -1,1 +1,0 @@
-# Gestione delle richieste API

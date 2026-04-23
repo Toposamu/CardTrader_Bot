@@ -1,0 +1,325 @@
+"""
+engine_async.py
+Motore di ricerca asincrono (bulk) tramite API CardTrader per individuare affari
+e salvarli in Firestore in tempo reale.
+"""
+
+import os
+import time
+import asyncio
+import httpx
+from dotenv import load_dotenv
+from firebase_admin import firestore
+import db_manager  # Modulo Firestore creato precedentemente
+
+# Caricamento delle variabili d'ambiente (.env)
+load_dotenv()
+
+API_KEY = os.getenv("CARDTRADER_API_KEY")
+if not API_KEY:
+    raise ValueError("API Key non trovata. Imposta CARDTRADER_API_KEY tramite variabili d'ambiente o in un file .env")
+
+# --------------------------------------------------------------------------- #
+# CLASSE RATE LIMITER PER CARDTRADER (200 req / 10s)                          #
+# --------------------------------------------------------------------------- #
+class RateLimiter:
+    """Limita le chiamate a un numero max_calls in un periodo in secondi."""
+    def __init__(self, max_calls: int, period_seconds: float):
+        self.max_calls = max_calls
+        self.period = period_seconds
+        self.calls = []
+        self.lock = asyncio.Lock()
+
+    async def wait(self):
+        async with self.lock:
+            now = time.time()
+            # Conserva solo le chiamate vecchie rimaste nel periodo considerato
+            self.calls = [t for t in self.calls if now - t < self.period]
+            if len(self.calls) >= self.max_calls:
+                # Dormi per il tempo necessario a sbloccare lo slot più vecchio
+                sleep_time = self.period - (now - self.calls[0])
+                if sleep_time > 0:
+                    await asyncio.sleep(sleep_time)
+            self.calls.append(time.time())
+
+# Istanziamo Rate Limiter (~190 a scopo precauzionale per 10s) e Semaforo (5)
+rate_limiter = RateLimiter(190, 10.0)
+semaphore = asyncio.Semaphore(5)
+
+# --------------------------------------------------------------------------- #
+# FUNZIONI DI SCANSIONE                                                       #
+# --------------------------------------------------------------------------- #
+
+async def fetch_expansion_products(expansion_id: int) -> dict:
+    """Scarica tutti i prezzi in un colpo solo per un'espansione (`expansion_id`)."""
+    await rate_limiter.wait()
+    url = "https://api.cardtrader.com/api/v2/marketplace/products"
+    
+    headers = {
+        "Authorization": f"Bearer {API_KEY}",
+        "Accept": "application/json"
+    }
+    
+    # Endpoint bulk: supporta expansion_id nei filtri 
+    params = {
+        "expansion_id": expansion_id
+    }
+    
+    async with semaphore:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.get(url, headers=headers, params=params)
+            resp.raise_for_status()
+            return resp.json()
+
+
+async def fetch_blueprints_for_expansion(expansion_id: int) -> list:
+    """Scarica tutti i blueprints (metadati carte) per un'espansione in bulk."""
+    await rate_limiter.wait()
+    url = "https://api.cardtrader.com/api/v2/blueprints/export"
+    
+    headers = {
+        "Authorization": f"Bearer {API_KEY}",
+        "Accept": "application/json"
+    }
+    params = {
+        "expansion_id": expansion_id
+    }
+    
+    async with semaphore:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.get(url, headers=headers, params=params)
+            resp.raise_for_status()
+            return resp.json()
+
+
+def _get_shipping_cost(price_euros: float, t1: float, t2: float, t3: float) -> float:
+    """Calculates tiered shipping cost for non-CardTrader Zero products."""
+    if price_euros < 20.0:
+        return t1
+    elif price_euros <= 100.0:
+        return t2
+    else:
+        return t3
+
+
+def _normalize_condition(cond: str) -> str:
+    """Homogenizes common condition strings (Near Mint, NM, etc)."""
+    if not cond: return ""
+    c = cond.upper().strip()
+    if c in ["NM", "NEAR MINT", "MINT", "M"]:
+        return "NEAR MINT"
+    if c in ["EX", "EXCELLENT"]:
+        return "EXCELLENT"
+    if c in ["GD", "G", "GOOD"]:
+        return "GOOD"
+    return c
+
+
+def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages: list, selected_rarities: list, 
+                     min_price: float, max_price: float, min_diff: float, min_diff_pct: float, only_zero: bool,
+                     shipping_t1: float = 0.0, shipping_t2: float = 0.0, shipping_t3: float = 0.0,
+                     exclude_graded: bool = False):
+    """
+    Analizza i prodotti per trovare affari (price_gap), con protezione outlier e filtro carte gradate.
+    """
+    # Force condition to Near Mint
+    norm_selected = ["NEAR MINT"]
+    
+    deals = []
+    
+    for blueprint_id_str, products in prices_data.items():
+        lang_prices = {}
+        lang_products = {}
+        
+        for product in products:
+            props = product.get('properties_hash') or {}
+            
+            # Condition filter (with normalization)
+            raw_cond = props.get('condition', '') or ''
+            condition = _normalize_condition(raw_cond)
+            if norm_selected and condition not in norm_selected:
+                continue
+                
+            # CardTrader Zero filter
+            user_info = product.get('user') or {}
+            if user_info.get('on_vacation', False):
+                continue
+
+            can_sell_via_hub = user_info.get('can_sell_via_hub', False)
+            if only_zero and not can_sell_via_hub:
+                continue
+                
+            # Language filter
+            raw_lang = props.get('onepiece_language') or props.get('language') or ''
+            lang = raw_lang.lower() if raw_lang else ''
+            if not lang:
+                continue
+            if selected_languages and lang not in [l.lower() for l in selected_languages]:
+                continue
+                
+            # Price conversion + tiered shipping for non-Hub
+            price = product.get('price_cents', 0) / 100.0
+            if not can_sell_via_hub:
+                price += _get_shipping_cost(price, shipping_t1, shipping_t2, shipping_t3)
+                
+            lang_prices.setdefault(lang, []).append(price)
+            lang_products.setdefault(lang, []).append(product)
+            
+        # Deal detection per language
+        for lang, prices in lang_prices.items():
+            if len(prices) < 2:
+                continue
+                
+            # Sort ascending
+            sorted_indices = sorted(range(len(prices)), key=lambda i: prices[i])
+            
+            p1_pos = -1
+            # 1. Trova il Prezzo 1 (deve rispettare exclude_graded)
+            for i, idx in enumerate(sorted_indices):
+                prod = lang_products[lang][idx]
+                if exclude_graded and prod.get('graded', False):
+                    continue
+                p1_pos = i
+                break
+                
+            if p1_pos == -1:
+                continue # Nessuna carta valida trovata per p1
+                
+            price1 = prices[sorted_indices[p1_pos]]
+            cheapest_product = lang_products[lang][sorted_indices[p1_pos]]
+            
+            # 2. Trova il Prezzo 2 (diverso venditore)
+            price2 = None
+            deal_discarded = False
+            
+            for i in range(p1_pos + 1, len(sorted_indices)):
+                idx = sorted_indices[i]
+                prod2 = lang_products[lang][idx]
+                
+                # Deve essere un venditore diverso
+                if prod2['user']['id'] == cheapest_product['user']['id']:
+                    continue
+                    
+                # Se è gradata e exclude_graded=True -> scartiamo l'intero affare
+                if exclude_graded and prod2.get('graded', False):
+                    deal_discarded = True
+                    break
+                    
+                candidate = prices[idx]
+                
+                # --- OUTLIER FILTER ---
+                if len(prices) >= 3:
+                    sorted_prices = [prices[k] for k in sorted_indices]
+                    median = sorted_prices[len(sorted_prices) // 2]
+                    # Allowed jump: 5x median OR reasonably close to the previous listing
+                    if candidate > median * 5 and candidate > price1 * 3:
+                        continue # Skip troll listing
+                
+                price2 = candidate
+                break
+                
+            if deal_discarded or price2 is None:
+                continue
+            
+            diff_abs = price2 - price1
+            diff_pct = (diff_abs / price1) * 100 if price1 != 0 else 0
+            
+            # Minimum deal verification
+            if diff_abs < 0.05: continue # Ignore sub-cent noise
+            
+            product_id = cheapest_product['id']
+            
+            # Blueprint info extraction
+            bp_info = blueprints_map.get(blueprint_id_str) or {}
+            card_name = bp_info.get("name") or "Unknown"
+            
+            props_bp = bp_info.get("fixed_properties") or {}
+            card_number = props_bp.get("collector_number") or ""
+            
+            img_data = bp_info.get("image") or {}
+            img_url = img_data.get("url") or ""
+            if img_url:
+                img_url = f"https://www.cardtrader.com{img_url}"
+            
+            # Final threshold check
+            if (price1 >= min_price and price2 <= max_price and 
+                diff_abs >= min_diff and diff_pct >= min_diff_pct):
+                
+                # Fetch original IDs for archive
+                game_id = bp_info.get("game_id", 0)
+                expansion_id = bp_info.get("expansion_id", 0)
+
+                deals.append({
+                    "blueprint_id": blueprint_id_str,
+                    "product_id": product_id,
+                    "game_id": game_id,
+                    "expansion_id": expansion_id,
+                    "card_name": card_name,
+                    "card_number": card_number,
+                    "image_url": img_url,
+                    "language": lang,
+                    "price1": round(price1, 2),
+                    "price2": round(price2, 2),
+                    "diff_abs": round(diff_abs, 2),
+                    "diff_pct": round(diff_pct, 2),
+                    "url": f"https://www.cardtrader.com/cards/{blueprint_id_str}?product_id={product_id}",
+                    "timestamp": firestore.SERVER_TIMESTAMP
+                })
+            elif price1 >= min_price:
+                # Optional: log why it failed (too small gap, etc)
+                pass
+    
+    return deals
+
+
+
+async def run_scan_for_expansion(expansion_id: int, filters: dict = None):
+    """Svolge l'intero loop: scarica i prodotti, esegue l'algoritmo, ritorna i deals."""
+    if filters is None:
+        filters = {}
+    
+    print(f"[Engine] --------- Inizio scansione per espansione: {expansion_id} ---------")
+    try:
+        print(f"[Engine] Scarico blueprints per espansione {expansion_id}...")
+        blueprints_list = await fetch_blueprints_for_expansion(expansion_id)
+        blueprints_map = {str(bp["id"]): bp for bp in blueprints_list} if blueprints_list else {}
+
+        products_dict = await fetch_expansion_products(expansion_id)
+        if not products_dict:
+            print(f"[Engine] Nessun prodotto per l'espansione {expansion_id}")
+            return []
+            
+        print(f"[Engine] Analisi in corso...")
+        deals = analyze_products(
+            prices_data=products_dict,
+            blueprints_map=blueprints_map,
+            selected_languages=filters.get("languages", ["en", "it"]),
+            selected_rarities=filters.get("rarities", []),
+            min_price=float(filters.get("min_price", 1.0)),
+            max_price=float(filters.get("max_price", 9999.0)),
+            min_diff=float(filters.get("min_diff", 2.0)),
+            min_diff_pct=float(filters.get("min_diff_pct", 25.0)),
+            only_zero=filters.get("only_zero", False),
+            shipping_t1=float(filters.get("shipping_tier1", 3.6)),
+            shipping_t2=float(filters.get("shipping_tier2", 7.9)),
+            shipping_t3=float(filters.get("shipping_tier3", 16.6))
+        )
+        
+        print(f"[Engine] ✨ Trovati {len(deals)} potenziali affari!")
+        return deals
+            
+    except httpx.HTTPStatusError as http_err:
+        print(f"[Engine] Errore API HTTP: {http_err}")
+        return []
+    except Exception as e:
+        print(f"[Engine] Errore imprevisto: {e}")
+        import traceback
+        traceback.print_exc()
+        return []
+
+# --------------------------------------------------------------------------- #
+# TEST MAIN LOOP                                                              #
+# --------------------------------------------------------------------------- #
+if __name__ == "__main__":
+    # Test esecuzione usando la prima espansione di One Piece OP-01 (ID 3323)
+    asyncio.run(run_scan_for_expansion(3323))

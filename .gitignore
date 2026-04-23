@@ -1,0 +1,22 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environment
+.venv/
+venv/
+ENV/
+
+# Configuration and Secrets
+.env
+credentials/
+firebase_key.json
+
+# IDEs
+.vscode/
+.idea/
+
+# Database / Local logs
+config.json
+*.log

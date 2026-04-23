@@ -1,0 +1,488 @@
+[
+    {
+        "id": 3323,
+        "game_id": 15,
+        "code": "up",
+        "name": "Unnumbered Promos"
+    },
+    {
+        "id": 3324,
+        "game_id": 15,
+        "code": "promo",
+        "name": "Promos"
+    },
+    {
+        "id": 3325,
+        "game_id": 15,
+        "code": "jp",
+        "name": "Judge Promos"
+    },
+    {
+        "id": 3327,
+        "game_id": 15,
+        "code": "bandai",
+        "name": "Premium Bandai Products"
+    },
+    {
+        "id": 3328,
+        "game_id": 15,
+        "code": "st04",
+        "name": "ST-05: Starter Deck Animal Kingdom Pirates"
+    },
+    {
+        "id": 3329,
+        "game_id": 15,
+        "code": "st03",
+        "name": "ST-03: Starter Deck: The Seven Warlords of the Sea"
+    },
+    {
+        "id": 3330,
+        "game_id": 15,
+        "code": "st02",
+        "name": "ST-02: Starter Deck: Worst Generation"
+    },
+    {
+        "id": 3331,
+        "game_id": 15,
+        "code": "st01",
+        "name": "ST-01: Starter Deck: Straw Hat Crew"
+    },
+    {
+        "id": 3332,
+        "game_id": 15,
+        "code": "op01",
+        "name": "OP-01: Romance Dawn"
+    },
+    {
+        "id": 3333,
+        "game_id": 15,
+        "code": "stp",
+        "name": "Store Tournaments Promos"
+    },
+    {
+        "id": 3334,
+        "game_id": 15,
+        "code": "st05",
+        "name": "ST-05: Starter Deck ONE PIECE FILM edition"
+    },
+    {
+        "id": 3335,
+        "game_id": 15,
+        "code": "st06",
+        "name": "ST-06: Starter Deck Absolute Justice"
+    },
+    {
+        "id": 3336,
+        "game_id": 15,
+        "code": "op02",
+        "name": "OP-02: Paramount War"
+    },
+    {
+        "id": 3337,
+        "game_id": 15,
+        "code": "op02p",
+        "name": "OP-02: Paramount War Promos"
+    },
+    {
+        "id": 3343,
+        "game_id": 15,
+        "code": "oppr",
+        "name": "One Piece Products"
+    },
+    {
+        "id": 3345,
+        "game_id": 15,
+        "code": "p-errata",
+        "name": "Pre-Errata Cards"
+    },
+    {
+        "id": 3379,
+        "game_id": 15,
+        "code": "st09",
+        "name": "ST-09: Starter Deck Yamato"
+    },
+    {
+        "id": 3380,
+        "game_id": 15,
+        "code": "st08",
+        "name": "ST-08: Starter Deck Monkey.D.Luffy"
+    },
+    {
+        "id": 3381,
+        "game_id": 15,
+        "code": "op03",
+        "name": "OP-03: Pillars of Strength"
+    },
+    {
+        "id": 3382,
+        "game_id": 15,
+        "code": "st07",
+        "name": "ST-07: Starter Deck Big Mom Pirates"
+    },
+    {
+        "id": 3383,
+        "game_id": 15,
+        "code": "op04",
+        "name": "OP-04: Kingdoms of Intrigue"
+    },
+    {
+        "id": 3385,
+        "game_id": 15,
+        "code": "st10",
+        "name": "ST-10: Ultra Deck -The Three Captains"
+    },
+    {
+        "id": 3435,
+        "game_id": 15,
+        "code": "rpack",
+        "name": "Reprints - Revision Pack"
+    },
+    {
+        "id": 3461,
+        "game_id": 15,
+        "code": "op05",
+        "name": "OP-05: Awakening of the New Era"
+    },
+    {
+        "id": 3462,
+        "game_id": 15,
+        "code": "op03p",
+        "name": "OP-03: Pillars of Strength Promos"
+    },
+    {
+        "id": 3487,
+        "game_id": 15,
+        "code": "op04p",
+        "name": "OP-04: Kingdoms of Intrigue Promos"
+    },
+    {
+        "id": 3521,
+        "game_id": 15,
+        "code": "op06",
+        "name": "OP-06: Wings of the Captain"
+    },
+    {
+        "id": 3584,
+        "game_id": 15,
+        "code": "st13",
+        "name": "ST-13: Ultra Deck - The Three Brothers"
+    },
+    {
+        "id": 3586,
+        "game_id": 15,
+        "code": "st12",
+        "name": "ST-12: Starter Deck Zoro & Sanji"
+    },
+    {
+        "id": 3587,
+        "game_id": 15,
+        "code": "op05p1st",
+        "name": "OP-05: 1st Anniversary Tournament Cards"
+    },
+    {
+        "id": 3604,
+        "game_id": 15,
+        "code": "st11",
+        "name": "ST-11: Starter Deck Uta"
+    },
+    {
+        "id": 3664,
+        "game_id": 15,
+        "code": "op06p",
+        "name": "OP-06: Wings of the Captain Promos"
+    },
+    {
+        "id": 3728,
+        "game_id": 15,
+        "code": "eb-01",
+        "name": "EB-01: Memorial Collection"
+    },
+    {
+        "id": 3771,
+        "game_id": 15,
+        "code": "op07",
+        "name": "OP-07: 500 Years into the Future"
+    },
+    {
+        "id": 3806,
+        "game_id": 15,
+        "code": "st14",
+        "name": "ST-14: Starter Deck: 3D2Y"
+    },
+    {
+        "id": 3807,
+        "game_id": 15,
+        "code": "op07p",
+        "name": "OP-07: 500 Years into the Future Promos"
+    },
+    {
+        "id": 3808,
+        "game_id": 15,
+        "code": "op-wp",
+        "name": "Winner Pack"
+    },
+    {
+        "id": 3809,
+        "game_id": 15,
+        "code": "op-tp",
+        "name": "Tournament Pack"
+    },
+    {
+        "id": 3810,
+        "game_id": 15,
+        "code": "op-pcc",
+        "name": "Premium Card Collection"
+    },
+    {
+        "id": 3818,
+        "game_id": 15,
+        "code": "jp-promo",
+        "name": "Asian Promos"
+    },
+    {
+        "id": 3828,
+        "game_id": 15,
+        "code": "op08",
+        "name": "OP-08: Two Legends"
+    },
+    {
+        "id": 3847,
+        "game_id": 15,
+        "code": "prb01",
+        "name": "PRB-01: The Best - Premium Booster"
+    },
+    {
+        "id": 3848,
+        "game_id": 15,
+        "code": "op09",
+        "name": "OP-09: Emperors in the New World"
+    },
+    {
+        "id": 3849,
+        "game_id": 15,
+        "code": "st15",
+        "name": "ST-15: Starter Deck Edward.Newgate"
+    },
+    {
+        "id": 3850,
+        "game_id": 15,
+        "code": "st16",
+        "name": "ST-16: Starter Deck Green Uta"
+    },
+    {
+        "id": 3851,
+        "game_id": 15,
+        "code": "st17",
+        "name": "ST-17: Starter Deck Donquixote Doflamingo"
+    },
+    {
+        "id": 3852,
+        "game_id": 15,
+        "code": "st18",
+        "name": "ST-18: Starter Deck: Purple Monkey.D.Luffy"
+    },
+    {
+        "id": 3853,
+        "game_id": 15,
+        "code": "st19",
+        "name": "ST-19: Starter Deck Smoker"
+    },
+    {
+        "id": 3854,
+        "game_id": 15,
+        "code": "st20",
+        "name": "ST-20: Starter Deck Charlotte Katakuri"
+    },
+    {
+        "id": 3885,
+        "game_id": 15,
+        "code": "op08p",
+        "name": "OP-08: Two Legends Promos"
+    },
+    {
+        "id": 3945,
+        "game_id": 15,
+        "code": "op-chp",
+        "name": "Championships Promo"
+    },
+    {
+        "id": 3996,
+        "game_id": 15,
+        "code": "op10",
+        "name": "OP-10: Royal Blood"
+    },
+    {
+        "id": 4002,
+        "game_id": 15,
+        "code": "st21",
+        "name": "ST-21 : Starter Deck EX Gear 5"
+    },
+    {
+        "id": 4123,
+        "game_id": 15,
+        "code": "eb-02",
+        "name": "EB-02: Anime 25th Collection"
+    },
+    {
+        "id": 4138,
+        "game_id": 15,
+        "code": "op11",
+        "name": "OP-11: A Fist of Divine Speed"
+    },
+    {
+        "id": 4140,
+        "game_id": 15,
+        "code": "op10p",
+        "name": "OP-10: Royal Blood Promos"
+    },
+    {
+        "id": 4149,
+        "game_id": 15,
+        "code": "fr-op",
+        "name": "French Promos"
+    },
+    {
+        "id": 4171,
+        "game_id": 15,
+        "code": "op11p",
+        "name": "OP-11: A Fist of Divine Speed Promos"
+    },
+    {
+        "id": 4207,
+        "game_id": 15,
+        "code": "op09a",
+        "name": "OP-09: Emperors in the New World: 2nd Anniversary Tournament Cards"
+    },
+    {
+        "id": 4211,
+        "game_id": 15,
+        "code": "st23",
+        "name": "ST-23: Starter Deck Red Shanks"
+    },
+    {
+        "id": 4212,
+        "game_id": 15,
+        "code": "st24",
+        "name": "ST-24: Starter Deck Green Jewelry Bonney"
+    },
+    {
+        "id": 4213,
+        "game_id": 15,
+        "code": "st25",
+        "name": "ST-25: Starter Deck Blue Buggy"
+    },
+    {
+        "id": 4214,
+        "game_id": 15,
+        "code": "st26",
+        "name": "ST-26: Starter Deck Purple Black Monkey.D.Luffy"
+    },
+    {
+        "id": 4215,
+        "game_id": 15,
+        "code": "st27",
+        "name": "ST-27 Starter Deck Black Marshall.D.Teach"
+    },
+    {
+        "id": 4216,
+        "game_id": 15,
+        "code": "st28",
+        "name": "ST-28: Starter Deck Green Yellow Yamato"
+    },
+    {
+        "id": 4218,
+        "game_id": 15,
+        "code": "st22",
+        "name": "ST-22: Starter Deck EX Ace & Newgate"
+    },
+    {
+        "id": 4240,
+        "game_id": 15,
+        "code": "op12",
+        "name": "OP-12: Legacy of the Master"
+    },
+    {
+        "id": 4241,
+        "game_id": 15,
+        "code": "op13",
+        "name": "OP-13: Carrying on his Will"
+    },
+    {
+        "id": 4243,
+        "game_id": 15,
+        "code": "op-ch",
+        "name": "Chinese Exclusives"
+    },
+    {
+        "id": 4244,
+        "game_id": 15,
+        "code": "prb02",
+        "name": "PRB-02: The Best 2 - Premium Booster"
+    },
+    {
+        "id": 4298,
+        "game_id": 15,
+        "code": "op-12p",
+        "name": "OP-12: Legacy of the Master Promos"
+    },
+    {
+        "id": 4350,
+        "game_id": 15,
+        "code": "ld01",
+        "name": "Learn Together Deck Set 01"
+    },
+    {
+        "id": 4372,
+        "game_id": 15,
+        "code": "eb-03",
+        "name": "EB-03: Heroines Edition"
+    },
+    {
+        "id": 4412,
+        "game_id": 15,
+        "code": "op13a",
+        "name": "OP-13: Carrying on his Will | 3rd Anniversary"
+    },
+    {
+        "id": 4426,
+        "game_id": 15,
+        "code": "op-14",
+        "name": "OP-14: The Azure Sea's Seven"
+    },
+    {
+        "id": 4444,
+        "game_id": 15,
+        "code": "op-14p",
+        "name": "OP-14: The Azure Sea's Seven Promos"
+    },
+    {
+        "id": 4446,
+        "game_id": 15,
+        "code": "eb-04",
+        "name": "EB-04: Egghead Crisis"
+    },
+    {
+        "id": 4447,
+        "game_id": 15,
+        "code": "st-29",
+        "name": "ST-29: Starter Deck Egghead"
+    },
+    {
+        "id": 4454,
+        "game_id": 15,
+        "code": "op15",
+        "name": "OP-15: Adventure on Kami's Island"
+    },
+    {
+        "id": 4548,
+        "game_id": 15,
+        "code": "op16",
+        "name": "OP-16: The Time of Battle"
+    },
+    {
+        "id": 4605,
+        "game_id": 15,
+        "code": "op-15p",
+        "name": "OP-15: Adventure on Kami\u2019s Island Promos"
+    }
+]

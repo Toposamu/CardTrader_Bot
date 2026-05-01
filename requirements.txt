@@ -1,3 +1,4 @@
 firebase-admin
 httpx
 python-dotenv
+Pillow

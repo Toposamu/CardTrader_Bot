@@ -496,7 +496,7 @@ class AdminConsole(tk.Tk):
         self.var_verbose.set(s.get("is_verbose", True))
         self.combo_mode.set(s.get("execution_mode", "continuous"))
         _set(self.entry_sync_time, s.get("daily_sync_time", "03:00"))
-        _set(self.entry_gap_pct, s.get("min_gap_percent", 300))
+        _set(self.entry_gap_pct, s.get("min_gap_pct", 150))
         _set(self.entry_gap_euro, s.get("min_gap_euro", 100))
         self.var_use_visibility.set(s.get("use_visibility_filter", True))
 
@@ -524,7 +524,7 @@ class AdminConsole(tk.Tk):
         _set(self.entry_shipping_t1, s.get("shipping_tier1", 3.60))
         _set(self.entry_shipping_t2, s.get("shipping_tier2", 7.90))
         _set(self.entry_shipping_t3, s.get("shipping_tier3", 16.60))
-        _set(self.entry_gap_pct, s.get("min_gap_pct", 150))
+        # (Già impostato sopra)
         _set(self.entry_gap_euro, s.get("min_gap_euro", 100))
         self.var_use_visibility.set(s.get("use_visibility_filter", True))
 
@@ -620,13 +620,15 @@ class AdminConsole(tk.Tk):
         gap_euro_threshold = filters["gap_euro"]
 
         self.after(0, self.log,
-            f"📋 Filtri: Zero={filters['only_zero']}, Buffer={filters['shipping_buffer']}€, "
+            f"📋 Filtri: Zero={filters['only_zero']}, "
+            f"Sped.=[{filters['shipping_tier1']}€/{filters['shipping_tier2']}€/{filters['shipping_tier3']}€], "
             f"Lingue={filters['languages']}, Prezzo=[{filters['min_price']}-{filters['max_price']}€], "
             f"Gap≥{filters['gap_pct']}% o ≥{filters['gap_euro']}€", "info")
 
         # Carica espansioni visibili
         try:
-            expansions = db_manager.get_active_expansions(15, only_visible=use_visibility)
+            game_id = int(self.entry_game_id.get())
+            expansions = db_manager.get_active_expansions(game_id, only_visible=use_visibility)
             if not expansions:
                 msg = "Nessuna espansione VISIBILE trovata! Controlla la Console Test." if use_visibility \
                       else "Nessuna espansione SINCRONIZZATA trovata su Firestore. Esegui 'Aggiorna Database' nella Console Test?"

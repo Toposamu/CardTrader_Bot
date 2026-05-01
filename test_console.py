@@ -18,6 +18,7 @@ API_KEY = os.getenv("CARDTRADER_API_KEY")
 from engine_async import fetch_expansion_products, analyze_products, fetch_blueprints_for_expansion
 from catalog_sync import check_new_expansions, sync_expansion_cards
 import db_manager
+from telegram_utils import notifier
 
 
 CONFIG_FILE = "config.json"
@@ -30,6 +31,19 @@ class CardTraderTestConsole(tk.Tk):
         self.geometry("1100x800")
         
         self.config_data = self.load_config()
+        self.deals_metadata = {}
+        self.current_selected_deal = None
+        
+        # Load Telegram Icon
+        self.tg_icon = None
+        try:
+            base_path = os.path.dirname(os.path.abspath(__file__))
+            logo_path = os.path.join(base_path, "telegram_logo.png")
+            tg_img = Image.open(logo_path)
+            tg_img = tg_img.resize((20, 20), Image.Resampling.LANCZOS)
+            self.tg_icon = ImageTk.PhotoImage(tg_img)
+        except Exception as e:
+            print("Errore caricamento icona Telegram:", e)
 
         # Frame Parametri
         param_frame = ttk.LabelFrame(self, text="Parametri di Ricerca")
@@ -190,7 +204,15 @@ class CardTraderTestConsole(tk.Tk):
 
         self.lbl_image = ttk.Label(right_panel, text="Seleziona una carta", borderwidth=2, relief="groove")
         self.lbl_image.pack(pady=10)
-        self.current_image = None
+
+        # Telegram Frame
+        tg_frame = ttk.LabelFrame(right_panel, text="Telegram Sniper")
+        tg_frame.pack(fill=tk.X, pady=10)
+        
+        self.btn_send_tg = ttk.Button(tg_frame, text=" PUBBLICA SU TELEGRAM", 
+                                      image=self.tg_icon, compound=tk.LEFT,
+                                      command=self.send_to_telegram, state=tk.DISABLED)
+        self.btn_send_tg.pack(fill=tk.X, padx=5, pady=5)
         
         self.is_running = False
 
@@ -424,9 +446,13 @@ class CardTraderTestConsole(tk.Tk):
         blueprint_id = item['values'][0]
         self.current_coll_num = item['values'][8]
         
-        # Abilita pulsanti MKM
+        # Recupera deal completo dai metadati
+        self.current_selected_deal = self.deals_metadata.get(item_id)
+        
+        # Abilita pulsanti MKM e Telegram
         self.btn_mkm_view.config(state=tk.NORMAL)
         self.btn_mkm_price.config(state=tk.NORMAL)
+        self.btn_send_tg.config(state=tk.NORMAL)
         self.lbl_mkm_info.config(text="")
 
         self.lbl_image.config(text="Caricamento immagine...", image='')
@@ -484,6 +510,10 @@ class CardTraderTestConsole(tk.Tk):
             img_path = img_data.get("url", "")
             if img_path:
                 full_img_url = f"https://www.cardtrader.com{img_path}"
+                # Salva l'URL immagine nel deal corrente se selezionato
+                if self.current_selected_deal and str(self.current_selected_deal.get('blueprint_id')) == str(blueprint_id):
+                    self.current_selected_deal['img_url'] = full_img_url
+                
                 img_resp = httpx.get(full_img_url, timeout=10.0)
                 img_resp.raise_for_status()
                 
@@ -545,6 +575,9 @@ class CardTraderTestConsole(tk.Tk):
         # Pulisce i risultati vecchi
         for item in self.tree.get_children():
             self.tree.delete(item)
+        self.deals_metadata.clear()
+        self.current_selected_deal = None
+        self.btn_send_tg.config(state=tk.DISABLED)
 
         # Avvio in un thread separato
         threading.Thread(target=self._run_async_fetch_multi, args=(
@@ -583,7 +616,7 @@ class CardTraderTestConsole(tk.Tk):
         self.btn_run.config(text="AVVIA RICERCA DI TEST SULLA SELEZIONE", state=tk.NORMAL)
         
         for d in deals:
-            self.tree.insert('', tk.END, values=(
+            iid = self.tree.insert('', tk.END, values=(
                 d['blueprint_id'],
                 d.get('card_name', 'Sconosciuto'),
                 d['language'].upper(),
@@ -594,7 +627,43 @@ class CardTraderTestConsole(tk.Tk):
                 d['url'],
                 d.get('card_number', '')
             ))
+            self.deals_metadata[iid] = d
         messagebox.showinfo("Completato", f"Ricerca terminata! Trovati {len(deals)} potenziali affari.")
+
+    def send_to_telegram(self):
+        """Invia manualmente il deal selezionato a Telegram."""
+        if not self.current_selected_deal:
+            return
+        
+        deal = self.current_selected_deal
+        
+        # Prepariamo i dati per il notifier
+        alert_data = {
+            "name": deal.get('card_name', 'Sconosciuto'),
+            "p1": deal.get('price1', 0),
+            "p2": deal.get('price2', 0),
+            "diff_pct": deal.get('diff_pct', 0),
+            "diff_abs": deal.get('diff_abs', 0),
+            "url": deal.get('url', ''),
+            "img_url": deal.get('img_url', ''), # Caricato via _fetch_and_show_image
+            "language": deal.get('language', '??'),
+            "card_number": deal.get('card_number', '')
+        }
+        
+        self.btn_send_tg.config(state=tk.DISABLED, text=" INVIO IN CORSO...")
+        threading.Thread(target=self._run_send_tg, args=(alert_data,), daemon=True).start()
+
+    def _run_send_tg(self, alert_data):
+        try:
+            success = asyncio.run(notifier.send_card_alert(alert_data))
+            if success:
+                self.after(0, lambda: messagebox.showinfo("Telegram", "Segnalazione inviata con successo!"))
+            else:
+                self.after(0, lambda: messagebox.showerror("Telegram", "Errore nell'invio della segnalazione."))
+        except Exception as e:
+            self.after(0, lambda: messagebox.showerror("Errore", f"Errore critico Telegram: {e}"))
+        finally:
+            self.after(0, lambda: self.btn_send_tg.config(state=tk.NORMAL, text=" PUBBLICA SU TELEGRAM"))
 
     def _on_fetch_error(self, err_msg):
         self.is_running = False

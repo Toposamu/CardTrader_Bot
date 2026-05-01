@@ -484,5 +484,11 @@
         "game_id": 15,
         "code": "op-15p",
         "name": "OP-15: Adventure on Kami\u2019s Island Promos"
+    },
+    {
+        "id": 4612,
+        "game_id": 15,
+        "code": "op-magazine",
+        "name": "Magazine Promos"
     }
 ]

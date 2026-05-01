@@ -7,6 +7,7 @@ import os
 import firebase_admin
 from firebase_admin import credentials, firestore
 import datetime
+from datetime import timezone, timedelta
 import threading
 
 # ---------------------------------------------------------------------------
@@ -22,7 +23,19 @@ _CRED_PATH = os.getenv("FIREBASE_KEY_PATH", _DEFAULT_CRED_PATH)
 def _init_firebase() -> firestore.Client:
     """Inizializza Firebase Admin SDK e restituisce il client Firestore."""
     if not firebase_admin._apps:
-        cred = credentials.Certificate(_CRED_PATH)
+        cred_json = os.getenv("FIREBASE_CREDENTIALS_JSON")
+        if cred_json:
+            import json
+            try:
+                cred_dict = json.loads(cred_json)
+                cred = credentials.Certificate(cred_dict)
+                print("[Firestore] Inizializzazione tramite stringa JSON (Environment).")
+            except Exception as e:
+                print(f"[Firestore] Errore parsing JSON credenziali: {e}")
+                cred = credentials.Certificate(_CRED_PATH)
+        else:
+            cred = credentials.Certificate(_CRED_PATH)
+            
         firebase_admin.initialize_app(cred)
     return firestore.client()
 
@@ -76,7 +89,6 @@ def save_blueprints_batch(game_id: int, expansion_id: int, blueprints: list, exp
     exp_data = {
         "synced": True, 
         "last_sync": firestore.SERVER_TIMESTAMP,
-        "hidden": False,  # Default: visibile
         "card_count": len(blueprints)
     }
     if expansion_name:
@@ -128,7 +140,7 @@ def save_blueprints_batch(game_id: int, expansion_id: int, blueprints: list, exp
     
     # NOVITA': Marciamo l'espansione come sincronizzata e visibile di default
     exp_doc_ref = db.collection("games").document(str(game_id)).collection("expansions").document(str(expansion_id))
-    exp_doc_ref.set({"synced": True, "hidden": False, "card_count": len(blueprints)}, merge=True)
+    exp_doc_ref.set({"synced": True, "card_count": len(blueprints)}, merge=True)
     increment_quota(writes=1)
         
     print(f"[Firestore] Archiviati {total_saved} blueprints in games/{game_id}/expansions/{expansion_id}/cards/")
@@ -237,27 +249,53 @@ def flush_quota():
             print(f"[Firestore] Errore flush quota: {e}")
 
 def reset_daily_quota():
-    """Azzera i contatori di quota (chiamata dal crawler una volta al giorno)."""
+    """Azzera i contatori di quota (chiamata automaticamente o dal crawler)."""
     try:
         db.collection("system").document("quota").set({
             "reads": 0, 
             "writes": 0,
             "last_reset": firestore.SERVER_TIMESTAMP
-        })
+        }, merge=True)
         global _quota_buffer
         with _quota_lock:
             _quota_buffer = {"reads": 0, "writes": 0}
+        print("[Firestore] Quota giornaliera resettata.")
     except Exception as e:
         print(f"[Firestore] Errore reset quota: {e}")
 
+def _should_reset_quota(data: dict) -> bool:
+    """Verifica se la quota deve essere resettata (nuovo giorno in Pacific Time)."""
+    last_reset = data.get("last_reset")
+    if not last_reset:
+        return True # Mai resettato
+        
+    # Firebase Spark resetta alle 00:00 PT (UTC-7 o UTC-8)
+    # Usiamo UTC-7 (PDT) come riferimento standard per semplicità
+    now_pt = datetime.datetime.now(timezone(timedelta(hours=-7)))
+    
+    # Se last_reset è un datetime aware (da Firestore), lo convertiamo in PT
+    if hasattr(last_reset, "astimezone"):
+        reset_pt = last_reset.astimezone(timezone(timedelta(hours=-7)))
+    else:
+        # Fallback (non dovrebbe succedere)
+        return True
+        
+    return now_pt.date() > reset_pt.date()
+
 def get_quota_usage() -> dict:
-    """Restituisce il consumo attuale della quota dal documento Firestore."""
+    """Restituisce il consumo attuale della quota, con reset automatico se necessario."""
     try:
         doc = db.collection("system").document("quota").get()
-        # Non incrementiamo reads qui per evitare loop infiniti se la UI refresha spesso
         if doc.exists:
-            return doc.to_dict()
-        return {"reads": 0, "writes": 0}
+            data = doc.to_dict()
+            if _should_reset_quota(data):
+                reset_daily_quota()
+                return {"reads": 0, "writes": 0}
+            return data
+        else:
+            # Se non esiste, lo creiamo col reset
+            reset_daily_quota()
+            return {"reads": 0, "writes": 0}
     except Exception as e:
         print(f"[Firestore] Errore lettura quota: {e}")
         return {"reads": 0, "writes": 0}
@@ -518,8 +556,6 @@ _TELEGRAM_BOT_DEFAULTS = {
     "check_interval_hours": 3,
     "publish_delay_seconds": 1.0,
     "filter_mode": "both",          # "diff_euro", "diff_pct", "both"
-    "min_diff_euro": 5.0,
-    "min_diff_pct": 30.0,
     "min_gap_pct": 150,
     "min_gap_euro": 100,
     "only_zero": False,
@@ -673,6 +709,181 @@ def update_telegram_bot_last_run():
         print(f"[Firestore] Errore update telegram_bot_last_run: {e}")
 
 
+
+# ---------------------------------------------------------------------------
+# PRICE CACHE — Scrittura e lettura prezzi per carta
+# ---------------------------------------------------------------------------
+
+def upsert_card_prices(game_id: int, exp_id: int, blueprint_id: int, lang: str, price_data: dict) -> bool:
+    """
+    Salva o aggiorna i prezzi per una specifica carta+lingua.
+    
+    price_data deve contenere:
+      - p1 (float): prezzo minimo offerta
+      - p2 (float): secondo prezzo (benchmark)
+      - offers_count (int): numero totale offerte trovate
+      - price_cents (int): prezzo grezzo in centesimi (per confronto anti-scrittura)
+    
+    Struttura: games/{game_id}/expansions/{exp_id}/cards/{blueprint_id}/prices/{lang}
+    
+    Restituisce True se la scrittura è avvenuta, False se saltata (prezzo invariato).
+    """
+    try:
+        prices_ref = (
+            db.collection("games").document(str(game_id))
+              .collection("expansions").document(str(exp_id))
+              .collection("cards").document(str(blueprint_id))
+              .collection("prices").document(lang)
+        )
+        
+        # Leggi il documento corrente per confronto anti-scrittura
+        current = prices_ref.get()
+        increment_quota(reads=1)
+        
+        new_p1_cents = int(price_data.get("p1", 0) * 100)
+        
+        if current.exists:
+            old_cents = current.to_dict().get("last_price_cents", -1)
+            if old_cents == new_p1_cents and old_cents != -1:
+                return False  # Prezzo invariato, skip
+        
+        now_ts = firestore.SERVER_TIMESTAMP
+        
+        snapshot = {
+            "ts": datetime.datetime.utcnow().isoformat(),
+            "p1": round(price_data.get("p1", 0), 2),
+            "p2": round(price_data.get("p2", 0), 2),
+            "offers_count": price_data.get("offers_count", 0),
+        }
+        
+        prices_ref.set({
+            "lang": lang,
+            "p1": round(price_data.get("p1", 0), 2),
+            "p2": round(price_data.get("p2", 0), 2),
+            "offers_count": price_data.get("offers_count", 0),
+            "last_price_cents": new_p1_cents,
+            "last_updated": now_ts,
+            "blueprint_id": blueprint_id,
+            "expansion_id": exp_id,
+            "game_id": game_id,
+        }, merge=True)
+        increment_quota(writes=1)
+        
+        # Aggiungi snapshot alla history (manteniamo max 24 voci → ~24h di dati orari)
+        # Usiamo ArrayUnion per aggiungere, poi trimmiamo periodicamente
+        history_ref = prices_ref  # stesso documento, campo array
+        current_data = prices_ref.get().to_dict() if prices_ref.get().exists else {}
+        increment_quota(reads=1)
+        history = current_data.get("price_history", [])
+        history.append(snapshot)
+        if len(history) > 24:
+            history = history[-24:]  # Tieni solo gli ultimi 24
+        prices_ref.set({"price_history": history}, merge=True)
+        increment_quota(writes=1)
+        
+        return True
+    except Exception as e:
+        print(f"[PriceCache] Errore upsert_card_prices({blueprint_id},{lang}): {e}")
+        return False
+
+
+def upsert_card_prices_batch(game_id: int, exp_id: int, price_records: list) -> int:
+    """
+    Scrittura batch di prezzi per più carte/lingue contemporaneamente.
+    
+    price_records: lista di dict con chiavi:
+      blueprint_id, lang, p1, p2, offers_count
+    
+    Restituisce il numero di record scritti effettivamente.
+    """
+    written = 0
+    batch = db.batch()
+    batch_ops = 0
+    
+    try:
+        for rec in price_records:
+            bp_id = str(rec["blueprint_id"])
+            lang = rec["lang"]
+            
+            prices_ref = (
+                db.collection("games").document(str(game_id))
+                  .collection("expansions").document(str(exp_id))
+                  .collection("cards").document(bp_id)
+                  .collection("prices").document(lang)
+            )
+            
+            snapshot = {
+                "ts": datetime.datetime.utcnow().isoformat(),
+                "p1": round(rec.get("p1", 0), 2),
+                "p2": round(rec.get("p2", 0), 2),
+                "offers_count": rec.get("offers_count", 0),
+            }
+            
+            doc_data = {
+                "lang": lang,
+                "p1": round(rec.get("p1", 0), 2),
+                "p2": round(rec.get("p2", 0), 2),
+                "offers_count": rec.get("offers_count", 0),
+                "last_price_cents": int(rec.get("p1", 0) * 100),
+                "last_updated": firestore.SERVER_TIMESTAMP,
+                "blueprint_id": int(bp_id),
+                "expansion_id": exp_id,
+                "game_id": game_id,
+                # Nota: price_history viene gestita separatamente per limitare i batch
+            }
+            
+            batch.set(prices_ref, doc_data, merge=True)
+            batch_ops += 1
+            written += 1
+            
+            if batch_ops >= 400:  # Margine di sicurezza sotto i 500 di Firestore
+                batch.commit()
+                increment_quota(writes=batch_ops)
+                batch = db.batch()
+                batch_ops = 0
+        
+        if batch_ops > 0:
+            batch.commit()
+            increment_quota(writes=batch_ops)
+            
+        return written
+    except Exception as e:
+        print(f"[PriceCache] Errore upsert_card_prices_batch: {e}")
+        if batch_ops > 0:
+            try:
+                batch.commit()
+                increment_quota(writes=batch_ops)
+            except:
+                pass
+        return written
+
+
+def get_card_latest_prices(game_id: int, exp_id: int, blueprint_id: int) -> dict:
+    """
+    Restituisce i prezzi più recenti per tutte le lingue di una carta.
+    
+    Formato restituito: {'en': {'p1': 1.50, 'p2': 3.00, ...}, 'jp': {...}, ...}
+    """
+    try:
+        prices_col = (
+            db.collection("games").document(str(game_id))
+              .collection("expansions").document(str(exp_id))
+              .collection("cards").document(str(blueprint_id))
+              .collection("prices")
+        )
+        docs = list(prices_col.stream())
+        increment_quota(reads=len(docs) if docs else 1)
+        return {doc.id: doc.to_dict() for doc in docs}
+    except Exception as e:
+        print(f"[PriceCache] Errore get_card_latest_prices({blueprint_id}): {e}")
+        return {}
+
+
+def clear_deal_registry() -> int:
+    """Alias di clear_published_deals — svuota il registro anti-spam Telegram."""
+    return clear_published_deals()
+
+
 # Riferimenti per Listener Real-time
 settings_ref = db.collection("system").document("settings")
 status_ref = db.collection("system").document("status")
@@ -682,3 +893,4 @@ telegram_bot_status_ref = db.collection("system").document("telegram_bot_status"
 
 if __name__ == "__main__":
     test_upload()
+

@@ -97,36 +97,38 @@ class TelegramConsole(tk.Toplevel):
         ttk.Label(r1, text="Freq. Invio (sec):").pack(side=tk.LEFT, padx=10)
         self.entry_pub_delay = ttk.Entry(r1, width=5); self.entry_pub_delay.pack(side=tk.LEFT, padx=3)
 
-        # --- Filtri Pubblicazione ---
-        f_pub = ttk.LabelFrame(parent, text="📤 Filtri Pubblicazione Telegram", padding=8)
-        f_pub.pack(fill=tk.X, padx=5, pady=5)
+        # --- Impostazioni Alert ---
+        f_alert = ttk.LabelFrame(parent, text="🎯 Impostazioni Alert Telegram", padding=8)
+        f_alert.pack(fill=tk.X, padx=5, pady=5)
+        
+        ttk.Label(f_alert, text="Logica di attivazione alert:", font=("Segoe UI", 9, "bold")).pack(anchor=tk.W, padx=5, pady=(0,5))
+        r_mode = ttk.Frame(f_alert); r_mode.pack(fill=tk.X, pady=2)
         self.var_filter_mode = tk.StringVar(value="both")
-        r_mode = ttk.Frame(f_pub); r_mode.pack(fill=tk.X, pady=2)
-        ttk.Radiobutton(r_mode, text="Solo Diff €", variable=self.var_filter_mode, value="diff_euro").pack(side=tk.LEFT, padx=5)
-        ttk.Radiobutton(r_mode, text="Solo Diff %", variable=self.var_filter_mode, value="diff_pct").pack(side=tk.LEFT, padx=5)
+        ttk.Radiobutton(r_mode, text="Solo €", variable=self.var_filter_mode, value="diff_euro").pack(side=tk.LEFT, padx=5)
+        ttk.Radiobutton(r_mode, text="Solo %", variable=self.var_filter_mode, value="diff_pct").pack(side=tk.LEFT, padx=5)
         ttk.Radiobutton(r_mode, text="Entrambi (OR)", variable=self.var_filter_mode, value="both").pack(side=tk.LEFT, padx=5)
-        r_thresh = ttk.Frame(f_pub); r_thresh.pack(fill=tk.X, pady=2)
+        ttk.Radiobutton(r_mode, text="Entrambi (AND)", variable=self.var_filter_mode, value="both_and").pack(side=tk.LEFT, padx=5)
+        
+        r_thresh = ttk.Frame(f_alert); r_thresh.pack(fill=tk.X, pady=5)
         ttk.Label(r_thresh, text="Soglia Min (€):").pack(side=tk.LEFT, padx=5)
-        self.entry_min_diff_euro = ttk.Entry(r_thresh, width=7); self.entry_min_diff_euro.pack(side=tk.LEFT, padx=3)
+        self.entry_gap_euro = ttk.Entry(r_thresh, width=7); self.entry_gap_euro.pack(side=tk.LEFT, padx=3)
         ttk.Label(r_thresh, text="Soglia Min (%):").pack(side=tk.LEFT, padx=10)
-        self.entry_min_diff_pct = ttk.Entry(r_thresh, width=7); self.entry_min_diff_pct.pack(side=tk.LEFT, padx=3)
+        self.entry_gap_pct = ttk.Entry(r_thresh, width=7); self.entry_gap_pct.pack(side=tk.LEFT, padx=3)
 
-        # --- Soglie Sniper ---
-        f_sniper = ttk.LabelFrame(parent, text="🎯 Soglie Sniper", padding=8)
-        f_sniper.pack(fill=tk.X, padx=5, pady=5)
-        rs = ttk.Frame(f_sniper); rs.pack(fill=tk.X, pady=2)
-        ttk.Label(rs, text="Gap Min (%):").pack(side=tk.LEFT, padx=5)
-        self.entry_gap_pct = ttk.Entry(rs, width=7); self.entry_gap_pct.pack(side=tk.LEFT, padx=3)
-        ttk.Label(rs, text="Gap Min (€):").pack(side=tk.LEFT, padx=10)
-        self.entry_gap_euro = ttk.Entry(rs, width=7); self.entry_gap_euro.pack(side=tk.LEFT, padx=3)
-        rz = ttk.Frame(f_sniper); rz.pack(fill=tk.X, pady=2)
+        # --- Filtri Avanzati ---
+        f_adv = ttk.LabelFrame(parent, text="⚙️ Filtri Avanzati e Spedizioni", padding=8)
+        f_adv.pack(fill=tk.X, padx=5, pady=5)
+        
+        rz = ttk.Frame(f_adv); rz.pack(fill=tk.X, pady=2)
         self.var_only_zero = tk.BooleanVar(value=False)
-        ttk.Checkbutton(rz, text="Solo CardTrader Zero (Hub)", variable=self.var_only_zero).pack(side=tk.LEFT, padx=5)
+        ttk.Checkbutton(rz, text="Solo CardTrader Zero", variable=self.var_only_zero).pack(side=tk.LEFT, padx=5)
         self.var_exclude_graded = tk.BooleanVar(value=False)
         ttk.Checkbutton(rz, text="Escludi Carte Gradate", variable=self.var_exclude_graded).pack(side=tk.LEFT, padx=10)
+        
         self.var_use_visibility = tk.BooleanVar(value=True)
-        ttk.Checkbutton(f_sniper, text="Solo espansioni 'VISIBILI'", variable=self.var_use_visibility).pack(anchor=tk.W, padx=5, pady=2)
-        rt = ttk.Frame(f_sniper); rt.pack(fill=tk.X, pady=2)
+        ttk.Checkbutton(f_adv, text="Usa filtro 'Visibilità' (da Console Test)", variable=self.var_use_visibility).pack(anchor=tk.W, padx=5, pady=2)
+        
+        rt = ttk.Frame(f_adv); rt.pack(fill=tk.X, pady=2)
         ttk.Label(rt, text="Sped. (<20€):").pack(side=tk.LEFT, padx=5)
         self.entry_ship_t1 = ttk.Entry(rt, width=5); self.entry_ship_t1.pack(side=tk.LEFT, padx=2)
         ttk.Label(rt, text="Sped. (20-100€):").pack(side=tk.LEFT, padx=10)
@@ -214,10 +216,8 @@ class TelegramConsole(tk.Toplevel):
         _set(self.entry_interval, s.get("check_interval_hours", 3))
         _set(self.entry_pub_delay, s.get("publish_delay_seconds", 1.0))
         self.var_filter_mode.set(s.get("filter_mode", "both"))
-        _set(self.entry_min_diff_euro, s.get("min_diff_euro", 5.0))
-        _set(self.entry_min_diff_pct, s.get("min_diff_pct", 30.0))
-        _set(self.entry_gap_pct, s.get("min_gap_pct", 150))
         _set(self.entry_gap_euro, s.get("min_gap_euro", 100))
+        _set(self.entry_gap_pct, s.get("min_gap_pct", 150))
         self.var_only_zero.set(s.get("only_zero", False))
         self.var_exclude_graded.set(s.get("exclude_graded", False))
         self.var_use_visibility.set(s.get("use_visibility_filter", True))
@@ -259,10 +259,8 @@ class TelegramConsole(tk.Toplevel):
                 "check_interval_hours": int(self.entry_interval.get()),
                 "publish_delay_seconds": float(self.entry_pub_delay.get()),
                 "filter_mode": self.var_filter_mode.get(),
-                "min_diff_euro": float(self.entry_min_diff_euro.get()),
-                "min_diff_pct": float(self.entry_min_diff_pct.get()),
-                "min_gap_pct": int(self.entry_gap_pct.get()),
-                "min_gap_euro": int(self.entry_gap_euro.get()),
+                "min_gap_euro": float(self.entry_gap_euro.get()),
+                "min_gap_pct": float(self.entry_gap_pct.get()),
                 "only_zero": self.var_only_zero.get(),
                 "exclude_graded": self.var_exclude_graded.get(),
                 "use_visibility_filter": self.var_use_visibility.get(),
@@ -383,18 +381,15 @@ class TelegramConsole(tk.Toplevel):
         use_vis = self.var_use_visibility.get()
 
         try:
-            gap_pct = int(self.entry_gap_pct.get())
-            gap_euro = int(self.entry_gap_euro.get())
+            gap_euro_threshold = float(self.entry_gap_euro.get())
+            gap_pct_val = float(self.entry_gap_pct.get())
             pub_delay = float(self.entry_pub_delay.get())
             filter_mode = self.var_filter_mode.get()
-            min_diff_euro = float(self.entry_min_diff_euro.get())
-            min_diff_pct = float(self.entry_min_diff_pct.get())
         except ValueError:
-            gap_pct, gap_euro, pub_delay = 150, 100, 1.0
-            filter_mode, min_diff_euro, min_diff_pct = "both", 5.0, 30.0
+            gap_euro_threshold, gap_pct_val, pub_delay = 100, 150, 1.0
+            filter_mode = "both"
 
-        gap_pct_threshold = gap_pct / 100 + 1
-        gap_euro_threshold = gap_euro
+        gap_pct_threshold = gap_pct_val / 100 + 1
 
         expansions = db_manager.get_active_expansions(15, only_visible=use_vis)
         if not expansions:
@@ -439,18 +434,16 @@ class TelegramConsole(tk.Toplevel):
                     diff_abs = p2 - p1
                     diff_pct_val = round((ratio - 1) * 100, 1)
 
-                    # Soglia sniper
-                    if not (ratio >= gap_pct_threshold or diff_abs >= gap_euro_threshold):
-                        continue
-
-                    # Filtro pubblicazione
+                    # Filtro Unificato
                     passes = False
                     if filter_mode == "diff_euro":
-                        passes = diff_abs >= min_diff_euro
+                        passes = diff_abs >= gap_euro_threshold
                     elif filter_mode == "diff_pct":
-                        passes = diff_pct_val >= min_diff_pct
+                        passes = diff_pct_val >= gap_pct_val
+                    elif filter_mode == "both_and":
+                        passes = diff_abs >= gap_euro_threshold and diff_pct_val >= gap_pct_val
                     else:  # both = OR
-                        passes = diff_abs >= min_diff_euro or diff_pct_val >= min_diff_pct
+                        passes = diff_abs >= gap_euro_threshold or diff_pct_val >= gap_pct_val
 
                     if not passes:
                         continue

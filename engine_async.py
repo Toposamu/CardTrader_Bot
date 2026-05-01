@@ -128,8 +128,7 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
     deals = []
     
     for blueprint_id_str, products in prices_data.items():
-        lang_prices = {}
-        lang_products = {}
+        lang_items = {}
         
         for product in products:
             props = product.get('properties_hash') or {}
@@ -162,21 +161,24 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
             if not can_sell_via_hub:
                 price += _get_shipping_cost(price, shipping_t1, shipping_t2, shipping_t3)
                 
-            lang_prices.setdefault(lang, []).append(price)
-            lang_products.setdefault(lang, []).append(product)
+            lang_items.setdefault(lang, []).append({
+                "landed": price,
+                "base": product.get('price_cents', 0) / 100.0,
+                "product": product
+            })
             
         # Deal detection per language
-        for lang, prices in lang_prices.items():
-            if len(prices) < 2:
+        for lang, items in lang_items.items():
+            if len(items) < 2:
                 continue
                 
-            # Sort ascending
-            sorted_indices = sorted(range(len(prices)), key=lambda i: prices[i])
+            # Sort ascending by landed price
+            sorted_items = sorted(items, key=lambda x: x['landed'])
             
             p1_pos = -1
             # 1. Trova il Prezzo 1 (deve rispettare exclude_graded)
-            for i, idx in enumerate(sorted_indices):
-                prod = lang_products[lang][idx]
+            for i, item in enumerate(sorted_items):
+                prod = item['product']
                 if exclude_graded and prod.get('graded', False):
                     continue
                 p1_pos = i
@@ -185,16 +187,19 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
             if p1_pos == -1:
                 continue # Nessuna carta valida trovata per p1
                 
-            price1 = prices[sorted_indices[p1_pos]]
-            cheapest_product = lang_products[lang][sorted_indices[p1_pos]]
+            item1 = sorted_items[p1_pos]
+            price1 = item1['landed']
+            price1_base = item1['base']
+            cheapest_product = item1['product']
             
             # 2. Trova il Prezzo 2 (diverso venditore)
             price2 = None
+            price2_base = None
             deal_discarded = False
             
-            for i in range(p1_pos + 1, len(sorted_indices)):
-                idx = sorted_indices[i]
-                prod2 = lang_products[lang][idx]
+            for i in range(p1_pos + 1, len(sorted_items)):
+                item2 = sorted_items[i]
+                prod2 = item2['product']
                 
                 # Deve essere un venditore diverso
                 if prod2['user']['id'] == cheapest_product['user']['id']:
@@ -205,20 +210,27 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
                     deal_discarded = True
                     break
                     
-                candidate = prices[idx]
+                candidate = item2['landed']
+                candidate_base = item2['base']
                 
                 # --- OUTLIER FILTER ---
-                if len(prices) >= 3:
-                    sorted_prices = [prices[k] for k in sorted_indices]
-                    median = sorted_prices[len(sorted_prices) // 2]
+                if len(sorted_items) >= 3:
+                    median = sorted_items[len(sorted_items) // 2]['landed']
                     # Allowed jump: 5x median OR reasonably close to the previous listing
                     if candidate > median * 5 and candidate > price1 * 3:
                         continue # Skip troll listing
                 
                 price2 = candidate
+                price2_base = candidate_base
                 break
                 
             if deal_discarded or price2 is None:
+                continue
+            
+            # --- NUOVA LOGICA: Filtro Prezzo Base ---
+            # Evitiamo deal "artificiali" dove price1 è più economico solo per la spedizione,
+            # ma ha un costo base più alto della concorrenza (es. Zoro 1.09 vs 0.19).
+            if price1_base > price2_base:
                 continue
             
             diff_abs = price2 - price1
@@ -274,7 +286,7 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
 
 
 async def run_scan_for_expansion(expansion_id: int, filters: dict = None):
-    """Svolge l'intero loop: scarica i prodotti, esegue l'algoritmo, ritorna i deals."""
+    """Svolge l'intero loop: scarica i prodotti, raccoglie i prezzi completi, esegue l'algoritmo Sniper e ritorna i deals."""
     if filters is None:
         filters = {}
     
@@ -289,7 +301,19 @@ async def run_scan_for_expansion(expansion_id: int, filters: dict = None):
             print(f"[Engine] Nessun prodotto per l'espansione {expansion_id}")
             return []
             
-        print(f"[Engine] Analisi in corso...")
+        # 1. RACCOLTA PREZZI COMPLETA (DB CACHE)
+        print(f"[Engine] Raccolta di tutti i prezzi per l'espansione {expansion_id}...")
+        all_prices = collect_all_prices(products_dict, blueprints_map)
+        if all_prices:
+            game_id = 15  # Default a One Piece, si può prendere da blueprints_list se necessario
+            if blueprints_list:
+                game_id = blueprints_list[0].get("game_id", 15)
+            
+            written = db_manager.upsert_card_prices_batch(game_id, expansion_id, all_prices)
+            print(f"[Engine] [DB] Salvati/Aggiornati {written}/{len(all_prices)} record di prezzo per l'espansione {expansion_id}")
+            
+        # 2. RICERCA SNIPER DEAL
+        print(f"[Engine] Analisi Sniper in corso...")
         deals = analyze_products(
             prices_data=products_dict,
             blueprints_map=blueprints_map,
@@ -302,10 +326,11 @@ async def run_scan_for_expansion(expansion_id: int, filters: dict = None):
             only_zero=filters.get("only_zero", False),
             shipping_t1=float(filters.get("shipping_tier1", 3.6)),
             shipping_t2=float(filters.get("shipping_tier2", 7.9)),
-            shipping_t3=float(filters.get("shipping_tier3", 16.6))
+            shipping_t3=float(filters.get("shipping_tier3", 16.6)),
+            exclude_graded=filters.get("exclude_graded", False)
         )
         
-        print(f"[Engine] ✨ Trovati {len(deals)} potenziali affari!")
+        print(f"[Engine] Trovati {len(deals)} potenziali affari!")
         return deals
             
     except httpx.HTTPStatusError as http_err:
@@ -318,8 +343,106 @@ async def run_scan_for_expansion(expansion_id: int, filters: dict = None):
         return []
 
 # --------------------------------------------------------------------------- #
+# PRICE CACHE — Raccolta completa prezzi (non solo deal)                      #
+# --------------------------------------------------------------------------- #
+
+def collect_all_prices(prices_data: dict, blueprints_map: dict) -> list:
+    """
+    Raccoglie TUTTI i prezzi di tutte le carte/lingue senza filtri di "deal".
+    
+    Per ogni blueprint_id e per ogni lingua trovata, calcola:
+    - p1: prezzo minimo NM disponibile (costo base)
+    - p2: secondo prezzo più basso NM (benchmark di mercato)
+    - offers_count: quante offerte NM esistono per quella lingua
+    
+    Restituisce una lista di dict pronti per upsert_card_prices_batch:
+    [
+      {blueprint_id, lang, p1, p2, offers_count, card_name, expansion_id},
+      ...
+    ]
+    """
+    records = []
+    
+    for blueprint_id_str, products in prices_data.items():
+        lang_items = {}
+        
+        for product in products:
+            props = product.get('properties_hash') or {}
+            
+            # Solo NM (condizione standard)
+            raw_cond = props.get('condition', '') or ''
+            if _normalize_condition(raw_cond) != "NEAR MINT":
+                continue
+            
+            user_info = product.get('user') or {}
+            if user_info.get('on_vacation', False):
+                continue
+            
+            # Lingua (supporto sia One Piece che altri giochi)
+            raw_lang = props.get('onepiece_language') or props.get('mtg_language') or props.get('language') or ''
+            lang = raw_lang.lower().strip() if raw_lang else ''
+            if not lang:
+                continue
+            
+            price_cents = product.get('price_cents', 0)
+            if price_cents <= 0:
+                continue
+            
+            lang_items.setdefault(lang, []).append(price_cents)
+        
+        # Per ogni lingua raccolta, calcola p1 e p2
+        for lang, cents_list in lang_items.items():
+            if not cents_list:
+                continue
+            
+            cents_list.sort()
+            p1 = cents_list[0] / 100.0
+            p2 = cents_list[1] / 100.0 if len(cents_list) > 1 else p1
+            
+            # Nome carta (da blueprints_map se disponibile)
+            bp = blueprints_map.get(blueprint_id_str, {})
+            card_name = bp.get("name") or bp.get("name_en") or f"BP-{blueprint_id_str}"
+            
+            records.append({
+                "blueprint_id": int(blueprint_id_str),
+                "lang": lang,
+                "p1": round(p1, 2),
+                "p2": round(p2, 2),
+                "offers_count": len(cents_list),
+                "card_name": card_name,
+            })
+    
+    return records
+
+
+async def run_collect_for_expansion(expansion_id: int) -> list:
+    """
+    Entry point per la raccolta completa prezzi di una singola espansione.
+    Non filtra per deal: restituisce TUTTI i prezzi NM trovati.
+    """
+    print(f"[PriceCache] Raccolta prezzi per espansione {expansion_id}...")
+    try:
+        blueprints_list = await fetch_blueprints_for_expansion(expansion_id)
+        blueprints_map = {str(bp["id"]): bp for bp in blueprints_list} if blueprints_list else {}
+        
+        products_dict = await fetch_expansion_products(expansion_id)
+        if not products_dict:
+            print(f"[PriceCache] Nessun prodotto per espansione {expansion_id}")
+            return []
+        
+        records = collect_all_prices(products_dict, blueprints_map)
+        print(f"[PriceCache] ✅ Trovati {len(records)} record di prezzi per espansione {expansion_id}")
+        return records
+    
+    except Exception as e:
+        print(f"[PriceCache] Errore raccolta prezzi espansione {expansion_id}: {e}")
+        return []
+
+
+# --------------------------------------------------------------------------- #
 # TEST MAIN LOOP                                                              #
 # --------------------------------------------------------------------------- #
 if __name__ == "__main__":
     # Test esecuzione usando la prima espansione di One Piece OP-01 (ID 3323)
     asyncio.run(run_scan_for_expansion(3323))
+

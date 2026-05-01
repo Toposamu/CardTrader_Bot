@@ -2,9 +2,9 @@ import asyncio
 import time
 import json
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import db_manager
-from engine_async import run_scan_for_expansion
+from engine_async import run_scan_for_expansion, run_collect_for_expansion
 from catalog_sync import perform_global_catalog_sync, check_new_expansions
 
 # STATO GLOBALE PER REAL-TIME
@@ -54,7 +54,6 @@ async def crawler_loop():
     setup_listeners()
     
     last_run_time = 0
-    last_daily_run_date = ""
 
     while True:
         is_running = db_manager.get_server_status() # Check di sicurezza
@@ -98,15 +97,24 @@ async def crawler_loop():
             trigger_event.clear()
             
             try:
-                # Check se serve un aggiornamento totale del catalogo (1 volta al giorno)
-                now_date = datetime.now().strftime("%Y-%m-%d")
+                # Check se serve un aggiornamento totale del catalogo (1 volta al giorno in PT)
+                last_sync = db_manager.get_last_catalog_sync()
                 force_full_sync = False
                 
-                # O è la prima volta oggi, o c'è un trigger specifico se vogliamo
-                if now_date != last_daily_run_date:
+                now_pt = datetime.now(timezone(timedelta(hours=-7)))
+                if not last_sync:
                     force_full_sync = True
-                    last_daily_run_date = now_date
-                    db_manager.reset_daily_quota() # Reset quota giornaliera
+                else:
+                    if hasattr(last_sync, "astimezone"):
+                        last_sync_pt = last_sync.astimezone(timezone(timedelta(hours=-7)))
+                    else:
+                        last_sync_pt = last_sync
+                    
+                    if now_pt.date() > last_sync_pt.date():
+                        force_full_sync = True
+                
+                if force_full_sync:
+                    db_manager.reset_daily_quota() # Opzionale, get_quota_usage lo fa già ma qui è esplicito
                 
                 await run_full_maintenance_cycle(current_settings, force_full_sync)
                 last_run_time = time.time()
@@ -123,7 +131,7 @@ async def run_full_maintenance_cycle(settings, force_full_sync: bool = False):
     r_limit = settings.get("quota_read_limit", 48000)
     
     # Parametri Sniper e Filtri Cloud
-    gap_pct_threshold = settings.get("min_gap_percent", 300) / 100 + 1 # es 300% -> 4.0 ratio
+    gap_pct_threshold = settings.get("min_gap_pct", 150) / 100 + 1 # es 150% -> 2.5 ratio
     gap_euro_threshold = settings.get("min_gap_euro", 100)
     use_visibility = settings.get("use_visibility_filter", True)
     global_filters = settings.get("global_filters", {})
@@ -207,7 +215,7 @@ async def run_full_maintenance_cycle(settings, force_full_sync: bool = False):
                             
                             log_msg = f"🎯 SNIPER! {deal['card_name']} ({p1}€ -> {p2}€)"
                             db_manager.add_remote_log(log_msg, "deal")
-                            asyncio.create_task(notifier.send_card_alert(alert_data))
+                            await notifier.send_card_alert(alert_data)
             
             await asyncio.sleep(exp_pause)
         except Exception as e:

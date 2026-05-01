@@ -18,8 +18,12 @@ class TelegramNotifier:
     """Telegram notification utility for CardTrader Sniper Bot."""
 
     def __init__(self):
-        self.token = "7658826419:AAH1vH66Fefqf14SqInAZ_buwgj_aHWjf-I"
-        self.chat_id = "-1002663985995"
+        import os
+        from dotenv import load_dotenv
+        load_dotenv()
+        
+        self.token = os.getenv("TELEGRAM_BOT_TOKEN", "7658826419:AAH1vH66Fefqf14SqInAZ_buwgj_aHWjf-I")
+        self.chat_id = os.getenv("TELEGRAM_CHAT_ID", "-1002663985995")
         self.base_url = f"https://api.telegram.org/bot{self.token}"
 
     async def send_message(self, text: str):

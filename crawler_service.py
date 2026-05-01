@@ -90,7 +90,8 @@ async def crawler_loop():
 
         if should_run:
             # Pulizia trigger manuale
-            if current_settings.get("force_run_trigger"):
+            is_manual_trigger = current_settings.get("force_run_trigger", False)
+            if is_manual_trigger:
                 db_manager.set_force_run(False)
                 current_settings["force_run_trigger"] = False
             
@@ -102,7 +103,7 @@ async def crawler_loop():
                 force_full_sync = False
                 
                 now_pt = datetime.now(timezone(timedelta(hours=-7)))
-                if not last_sync:
+                if is_manual_trigger or not last_sync:
                     force_full_sync = True
                 else:
                     if hasattr(last_sync, "astimezone"):

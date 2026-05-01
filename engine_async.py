@@ -47,49 +47,60 @@ rate_limiter = RateLimiter(190, 10.0)
 semaphore = asyncio.Semaphore(5)
 
 # --------------------------------------------------------------------------- #
+# FUNZIONI DI SUPPORTO E RETRY                                                #
+# --------------------------------------------------------------------------- #
+
+async def _safe_get(client: httpx.AsyncClient, url: str, params: dict = None, max_retries: int = 3):
+    """Esegue una GET con retry in caso di errore temporaneo (429, 5xx)."""
+    headers = {"Authorization": f"Bearer {API_KEY}", "Accept": "application/json"}
+    for attempt in range(max_retries):
+        try:
+            await rate_limiter.wait()
+            resp = await client.get(url, headers=headers, params=params, timeout=20.0)
+            
+            if resp.status_code == 429:
+                wait_time = int(resp.headers.get("Retry-After", 10))
+                print(f"[Engine] ⚠️ Rate limit raggiunto (429). Attesa {wait_time}s...")
+                await asyncio.sleep(wait_time)
+                continue
+                
+            resp.raise_for_status()
+            return resp.json()
+        except (httpx.HTTPStatusError, httpx.RequestError) as e:
+            if attempt == max_retries - 1:
+                print(f"[Engine] ❌ Fallimento definitivo dopo {max_retries} tentativi: {e}")
+                raise
+            wait = (attempt + 1) * 2
+            print(f"[Engine] 🔄 Tentativo {attempt + 1} fallito ({e}). Riprovo in {wait}s...")
+            await asyncio.sleep(wait)
+    return None
+
+# --------------------------------------------------------------------------- #
 # FUNZIONI DI SCANSIONE                                                       #
 # --------------------------------------------------------------------------- #
 
 async def fetch_expansion_products(expansion_id: int) -> dict:
     """Scarica tutti i prezzi in un colpo solo per un'espansione (`expansion_id`)."""
-    await rate_limiter.wait()
     url = "https://api.cardtrader.com/api/v2/marketplace/products"
+    params = {"expansion_id": expansion_id}
     
-    headers = {
-        "Authorization": f"Bearer {API_KEY}",
-        "Accept": "application/json"
-    }
-    
-    # Endpoint bulk: supporta expansion_id nei filtri 
-    params = {
-        "expansion_id": expansion_id
-    }
-    
-    async with semaphore:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.get(url, headers=headers, params=params)
-            resp.raise_for_status()
-            return resp.json()
+    async with httpx.AsyncClient() as client:
+        try:
+            return await _safe_get(client, url, params=params)
+        except Exception:
+            return {}
 
 
 async def fetch_blueprints_for_expansion(expansion_id: int) -> list:
     """Scarica tutti i blueprints (metadati carte) per un'espansione in bulk."""
-    await rate_limiter.wait()
-    url = "https://api.cardtrader.com/api/v2/blueprints/export"
+    url = f"https://api.cardtrader.com/api/v2/blueprints/export?expansion_id={expansion_id}"
     
-    headers = {
-        "Authorization": f"Bearer {API_KEY}",
-        "Accept": "application/json"
-    }
-    params = {
-        "expansion_id": expansion_id
-    }
-    
-    async with semaphore:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.get(url, headers=headers, params=params)
-            resp.raise_for_status()
-            return resp.json()
+    async with httpx.AsyncClient() as client:
+        try:
+            data = await _safe_get(client, url)
+            return data if isinstance(data, list) else []
+        except Exception:
+            return []
 
 
 def _get_shipping_cost(price_euros: float, t1: float, t2: float, t3: float) -> float:

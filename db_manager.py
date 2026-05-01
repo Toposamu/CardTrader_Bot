@@ -327,7 +327,8 @@ def get_crawler_settings() -> dict:
         "global_filters": {
             "languages": ["en", "it", "jp", "fr"],
             "min_price": 1.0,
-            "max_price": 9999.0
+            "max_price": 9999.0,
+            "exclude_graded": True
         }
     }
     try:

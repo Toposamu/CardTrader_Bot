@@ -198,6 +198,8 @@ class MasterDashboard(tk.Tk):
         self.lbl_server_status.pack(side=tk.LEFT, padx=5)
         self.btn_toggle_server = ttk.Button(row_status, text="...", command=self.toggle_server, style="Accent.TButton")
         self.btn_toggle_server.pack(side=tk.RIGHT, padx=5)
+        
+        ttk.Button(row_status, text="🚀 AVVIA ORA (REMOTO)", command=self.force_remote_scan).pack(side=tk.RIGHT, padx=5)
 
         row_info = ttk.Frame(f_status)
         row_info.pack(fill=tk.X, pady=(10, 0))
@@ -253,6 +255,20 @@ class MasterDashboard(tk.Tk):
         self.after(0, self._update_status_ui, status)
         msg = f"Master Switch {'AVVIATO ✅' if status else 'FERMATO 🛑'}"
         self.after(0, self.log, msg, "info")
+
+    def force_remote_scan(self):
+        if not messagebox.askyesno("Conferma", "Vuoi forzare un ciclo di scansione immediato su GitHub?\n(Il crawler partirà entro 1-2 minuti se è acceso)"):
+            return
+        
+        self.log("Invio comando di scansione remota...", "system")
+        threading.Thread(target=self._run_force_remote_thread, daemon=True).start()
+
+    def _run_force_remote_thread(self):
+        try:
+            db_manager.db.collection("system").document("crawler_settings").update({"force_run_trigger": True})
+            self.after(0, self.log, "🚀 Comando inviato! Il crawler remoto si attiverà a breve.", "deal")
+        except Exception as e:
+            self.after(0, self.log, f"❌ Errore invio comando: {e}", "error")
 
     def refresh_quota(self):
         threading.Thread(target=self._fetch_quota, daemon=True).start()

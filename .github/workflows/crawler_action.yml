@@ -1,11 +1,8 @@
 name: CardTrader Sniper Bot Crawler
 
+# Solo avvio manuale — nessun schedule (preferenza: manual-only launch)
 on:
-  schedule:
-    # Gira ogni ora
-    - cron: '0 * * * *'
   workflow_dispatch:
-    # Permette di avviarlo manualmente dal sito di GitHub
 
 jobs:
   build:
@@ -30,6 +27,4 @@ jobs:
       env:
         CARDTRADER_API_KEY: ${{ secrets.CARDTRADER_API_KEY }}
         FIREBASE_CREDENTIALS_JSON: ${{ secrets.FIREBASE_CREDENTIALS_JSON }}
-        TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-        TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       run: python crawler_service.py --once

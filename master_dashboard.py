@@ -1034,8 +1034,9 @@ class MasterDashboard(tk.Tk):
         if not ids:
             messagebox.showinfo(
                 "CardMarket",
-                "Nessun ID MKM salvato in locale per questa carta.\n"
-                "Aggiorna il database catalogo e riprova.",
+                "Nessun ID MKM per questa carta.\n\n"
+                "Prova «Aggiorna database». Se resta vuoto, CardTrader "
+                "non ha collegato un ID CardMarket a questo blueprint.",
             )
             return
         mkm_id = ids[0]

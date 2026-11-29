@@ -46,6 +46,8 @@ for pkg in (
 
 # JSON espansioni di seed (copiato anche da build_windows.bat nella cartella dist)
 datas += [("expansions_op.json", ".")]
+# Loghi schermata gioco (GameLauncher)
+datas += [("assets", "assets")]
 
 a = Analysis(
     ["master_dashboard.py"],

@@ -14,7 +14,7 @@ from io import BytesIO
 from PIL import Image, ImageTk
 
 # Bootstrap portatile: cwd + .env PRIMA di LocalDB / API (db_manager init eager)
-from runtime_paths import ensure_app_workdir, env_file_path
+from runtime_paths import ensure_app_workdir, env_file_path, get_app_dir, get_bundle_dir
 
 ensure_app_workdir()
 from dotenv import load_dotenv
@@ -38,15 +38,28 @@ COLORS = {
     "error": "#EF5350", "wait": "#AB47BC", "system": "#B0BEC5",
 }
 
+
+def _resolve_asset(*parts: str) -> str:
+    """Logo/asset: prova cartella bundle (_MEIPASS), poi cartella app, poi sorgente."""
+    candidates = (
+        os.path.join(get_bundle_dir(), *parts),
+        os.path.join(get_app_dir(), *parts),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), *parts),
+    )
+    for path in candidates:
+        if os.path.isfile(path):
+            return path
+    return candidates[0]
+
+
 # Giochi supportati / predisposti (UI unica al lancio)
-_ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 SUPPORTED_GAMES = [
     {
         "id": 15,
         "name": "One Piece TCG",
         "enabled": True,
         "blurb": "Attivo — catalogo e ricerca",
-        "logo": os.path.join(_ASSETS, "logo_onepiece.png"),
+        "logo": "logo_onepiece.png",
         "accent": "#E6452F",
     },
     {
@@ -54,7 +67,7 @@ SUPPORTED_GAMES = [
         "name": "Pokémon",
         "enabled": False,
         "blurb": "In arrivo",
-        "logo": os.path.join(_ASSETS, "logo_pokemon.png"),
+        "logo": "logo_pokemon.png",
         "accent": "#2890C8",
     },
     {
@@ -62,7 +75,7 @@ SUPPORTED_GAMES = [
         "name": "Magic",
         "enabled": False,
         "blurb": "In arrivo",
-        "logo": os.path.join(_ASSETS, "logo_magic.png"),
+        "logo": "logo_magic.png",
         "accent": "#5A3C8C",
     },
 ]
@@ -71,13 +84,13 @@ SUPPORTED_GAMES = [
 class GameLauncher(tk.Tk):
     """Schermata iniziale: click sul logo/carta → apre MasterDashboard."""
 
-    LOGO_SIZE = 160  # stessa dimensione per tutti i giochi
+    LOGO_SIZE = 168  # stessa dimensione per tutti i giochi
 
     def __init__(self):
         super().__init__()
         self.title("CardTrader Sniper — Scegli gioco")
-        self.geometry("780x420")
-        self.minsize(640, 380)
+        self.geometry("820x460")
+        self.minsize(680, 400)
         self.configure(bg="#1E1E2E")
         self._logo_refs = []
         self._setup_styles()
@@ -90,26 +103,28 @@ class GameLauncher(tk.Tk):
         style.configure("Hero.TLabel", font=("Segoe UI", 20, "bold"), foreground="#F9E2AF", background="#1E1E2E")
         style.configure("Sub.TLabel", font=("Segoe UI", 10), foreground="#BAC2DE", background="#1E1E2E")
 
-    def _load_logo(self, path: str):
+    def _load_logo(self, filename: str):
+        path = _resolve_asset("assets", filename)
         try:
             img = Image.open(path).convert("RGBA")
             img = img.resize((self.LOGO_SIZE, self.LOGO_SIZE), Image.Resampling.LANCZOS)
             photo = ImageTk.PhotoImage(img)
             self._logo_refs.append(photo)
             return photo
-        except Exception:
+        except Exception as exc:
+            print(f"[GameLauncher] logo non caricato ({path}): {exc}")
             return None
 
     def _build(self):
-        ttk.Label(self, text="CardTrader Sniper", style="Hero.TLabel").pack(pady=(28, 6))
+        ttk.Label(self, text="CardTrader Sniper", style="Hero.TLabel").pack(pady=(24, 4))
         ttk.Label(
             self,
             text="Clicca il logo del gioco per entrare. Solo avvio manuale — dati in locale (USB).",
             style="Sub.TLabel",
-        ).pack(pady=(0, 20))
+        ).pack(pady=(0, 16))
 
         box = tk.Frame(self, bg="#1E1E2E")
-        box.pack(fill=tk.BOTH, expand=True, padx=36)
+        box.pack(fill=tk.BOTH, expand=True, padx=28)
 
         for game in SUPPORTED_GAMES:
             card = tk.Frame(
@@ -118,14 +133,15 @@ class GameLauncher(tk.Tk):
                 highlightthickness=2,
                 highlightbackground=game["accent"] if game["enabled"] else "#313244",
                 cursor="hand2" if game["enabled"] else "arrow",
-                padx=12,
-                pady=12,
+                padx=14,
+                pady=14,
             )
             card.pack(side=tk.LEFT, expand=True, fill=tk.BOTH, padx=10)
 
             photo = self._load_logo(game["logo"])
             if photo:
                 logo_lbl = tk.Label(card, image=photo, bg="#181825", cursor=card.cget("cursor"))
+                logo_lbl.image = photo  # evita GC su Windows/Tk
             else:
                 logo_lbl = tk.Label(
                     card,
@@ -147,7 +163,7 @@ class GameLauncher(tk.Tk):
                 font=("Segoe UI", 12, "bold"),
                 cursor=card.cget("cursor"),
             )
-            name_lbl.pack(pady=(8, 2))
+            name_lbl.pack(pady=(10, 2))
             blurb_lbl = tk.Label(
                 card,
                 text=game["blurb"],
@@ -168,7 +184,7 @@ class GameLauncher(tk.Tk):
             self,
             text="UI unificata: Catalogo · Ricerca  ·  (admin_console / test_console deprecati)",
             style="Sub.TLabel",
-        ).pack(side=tk.BOTTOM, pady=14)
+        ).pack(side=tk.BOTTOM, pady=12)
 
     def _open_game(self, game: dict):
         game_id = game.get("id")
@@ -180,6 +196,9 @@ class GameLauncher(tk.Tk):
 
 
 class MasterDashboard(tk.Tk):
+    BTN_AVVIA_IDLE = "▶  AVVIA"
+    BTN_AVVIA_BUSY = "RICERCA…"
+
     def __init__(self, game_id: int = 15, game_name: str = "One Piece"):
         super().__init__()
         self.game_id = int(game_id)
@@ -211,9 +230,16 @@ class MasterDashboard(tk.Tk):
         style.configure("TLabelframe", background="#1E1E2E", foreground="#89B4FA", font=("Segoe UI", 10, "bold"))
         style.configure("TLabelframe.Label", background="#1E1E2E", foreground="#89B4FA")
         
-        # Entry (Contrasto stile terminale)
-        style.configure("TEntry", fieldbackground="#000000", foreground="#00FF00", 
-                        insertcolor="#FFFFFF", bordercolor="#89B4FA", padding=5)
+        # Entry scuri (coerenti col tema)
+        style.configure(
+            "TEntry",
+            fieldbackground="#11111B",
+            foreground="#CDD6F4",
+            insertcolor="#CDD6F4",
+            bordercolor="#45475A",
+            padding=5,
+        )
+        style.map("TEntry", fieldbackground=[("focus", "#181825")])
         
         # Treeview scuro (lista espansioni + risultati ricerca)
         style.configure(
@@ -246,6 +272,14 @@ class MasterDashboard(tk.Tk):
         style.configure("TButton", padding=5, font=("Segoe UI", 10))
         style.configure("Accent.TButton", background="#89B4FA", foreground="#1E1E2E", font=("Segoe UI", 10, "bold"))
         style.map("Accent.TButton", background=[("active", "#74C7EC")])
+        style.configure(
+            "Avvia.TButton",
+            background="#A6E3A1",
+            foreground="#1E1E2E",
+            font=("Segoe UI", 11, "bold"),
+            padding=(18, 8),
+        )
+        style.map("Avvia.TButton", background=[("active", "#94E2D5"), ("disabled", "#585B70")])
         style.configure("Danger.TButton", background="#F38BA8", foreground="#1E1E2E", font=("Segoe UI", 9, "bold"))
         style.map("Danger.TButton", background=[("active", "#EF5350")])
         
@@ -699,32 +733,47 @@ class MasterDashboard(tk.Tk):
             try:
                 with open(self.config_file, "r") as f:
                     self.config_data = json.load(f)
-            except: pass
+            except Exception:
+                pass
             
         self.deals_metadata = {}
         self.current_selected_deal = None
 
-        ttk.Label(frame, text="🔍 Ricerca Personale", style="Title.TLabel").pack(pady=10, padx=20, anchor=tk.W)
+        # Header: titolo + AVVIA compatto (non a tutta larghezza)
+        header = tk.Frame(frame, bg="#1E1E2E")
+        header.pack(fill=tk.X, padx=20, pady=(12, 4))
+        ttk.Label(header, text="🔍 Ricerca", style="Title.TLabel").pack(side=tk.LEFT)
+        self.lbl_search_status = ttk.Label(header, text="Seleziona le espansioni, poi avvia.", style="Small.TLabel")
+        self.lbl_search_status.pack(side=tk.LEFT, padx=(16, 0))
+        self.btn_run_search = ttk.Button(
+            header,
+            text=self.BTN_AVVIA_IDLE,
+            command=self.start_test,
+            style="Avvia.TButton",
+        )
+        self.btn_run_search.pack(side=tk.RIGHT)
 
-        # --- Pannello Superiore (Parametri + Espansioni) ---
-        top_pane = ttk.Frame(frame)
-        top_pane.pack(fill=tk.X, padx=20, pady=5)
+        # --- Pannello Superiore: filtri (sinistra) + lista espansioni ampia (destra) ---
+        top_pane = tk.Frame(frame, bg="#1E1E2E")
+        top_pane.pack(fill=tk.BOTH, padx=20, pady=6)
+        top_pane.columnconfigure(0, weight=3, minsize=420)
+        top_pane.columnconfigure(1, weight=2, minsize=320)
+        top_pane.rowconfigure(0, weight=1)
+
+        param_frame = ttk.LabelFrame(top_pane, text="Filtri locali", padding=12)
+        param_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
         
-        # Parametri
-        param_frame = ttk.LabelFrame(top_pane, text="Parametri di Ricerca (Locali)", padding=10)
-        param_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 5))
-        
-        r0 = ttk.Frame(param_frame); r0.pack(fill=tk.X, pady=2)
+        r0 = ttk.Frame(param_frame); r0.pack(fill=tk.X, pady=3)
         ttk.Label(r0, text="Prezzo Min:").pack(side=tk.LEFT, padx=2)
         self.entry_pmin = ttk.Entry(r0, width=6); self.entry_pmin.insert(0, str(self.config_data.get("pmin", 1.0))); self.entry_pmin.pack(side=tk.LEFT, padx=2)
-        ttk.Label(r0, text="Prezzo Max:").pack(side=tk.LEFT, padx=10)
+        ttk.Label(r0, text="Max:").pack(side=tk.LEFT, padx=(10, 2))
         self.entry_pmax = ttk.Entry(r0, width=6); self.entry_pmax.insert(0, str(self.config_data.get("pmax", 1000.0))); self.entry_pmax.pack(side=tk.LEFT, padx=2)
-        ttk.Label(r0, text="Diff Min (€):").pack(side=tk.LEFT, padx=10)
+        ttk.Label(r0, text="Diff Min (€):").pack(side=tk.LEFT, padx=(10, 2))
         self.entry_dmin = ttk.Entry(r0, width=6); self.entry_dmin.insert(0, str(self.config_data.get("dmin", 2.0))); self.entry_dmin.pack(side=tk.LEFT, padx=2)
-        ttk.Label(r0, text="Diff (%):").pack(side=tk.LEFT, padx=10)
+        ttk.Label(r0, text="Diff (%):").pack(side=tk.LEFT, padx=(10, 2))
         self.entry_dpmin = ttk.Entry(r0, width=6); self.entry_dpmin.insert(0, str(self.config_data.get("dpmin", 25.0))); self.entry_dpmin.pack(side=tk.LEFT, padx=2)
 
-        r1 = ttk.Frame(param_frame); r1.pack(fill=tk.X, pady=2)
+        r1 = ttk.Frame(param_frame); r1.pack(fill=tk.X, pady=3)
         ttk.Label(r1, text="Lingue:").pack(side=tk.LEFT, padx=2)
         self.search_lang_frame = ttk.Frame(r1)
         self.search_lang_frame.pack(side=tk.LEFT)
@@ -734,45 +783,59 @@ class MasterDashboard(tk.Tk):
         self.var_zero = tk.BooleanVar(value=self.config_data.get("zero_only", False))
         ttk.Checkbutton(
             r1,
-            text="Solo CardTrader Zero (hub, no sped. stimata)",
+            text="Solo CardTrader Zero",
             variable=self.var_zero,
-        ).pack(side=tk.LEFT, padx=15)
+        ).pack(side=tk.LEFT, padx=12)
         self.var_exc_grad = tk.BooleanVar(value=self.config_data.get("exclude_graded", False))
         ttk.Checkbutton(r1, text="No Gradate", variable=self.var_exc_grad).pack(side=tk.LEFT, padx=5)
 
-        r2 = ttk.Frame(param_frame); r2.pack(fill=tk.X, pady=2)
+        r2 = ttk.Frame(param_frame); r2.pack(fill=tk.X, pady=3)
         ttk.Label(r2, text="Rarità:").pack(side=tk.LEFT, padx=2)
         self.search_rarity_frame = ttk.Frame(r2)
         self.search_rarity_frame.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self.search_rarity_vars = {}
         ttk.Label(self.search_rarity_frame, text="Caricamento...").pack(side=tk.LEFT, padx=3)
 
-        r3 = ttk.Frame(param_frame); r3.pack(fill=tk.X, pady=2)
+        r3 = ttk.Frame(param_frame); r3.pack(fill=tk.X, pady=3)
         ttk.Label(r3, text="Sped T1 (<20€):").pack(side=tk.LEFT, padx=2)
         self.entry_st1 = ttk.Entry(r3, width=5); self.entry_st1.insert(0, str(self.config_data.get("shipping_tier1", 3.60))); self.entry_st1.pack(side=tk.LEFT, padx=2)
-        ttk.Label(r3, text="T2 (20-100€):").pack(side=tk.LEFT, padx=10)
+        ttk.Label(r3, text="T2 (20-100€):").pack(side=tk.LEFT, padx=(10, 2))
         self.entry_st2 = ttk.Entry(r3, width=5); self.entry_st2.insert(0, str(self.config_data.get("shipping_tier2", 7.90))); self.entry_st2.pack(side=tk.LEFT, padx=2)
-        ttk.Label(r3, text="T3 (>100€):").pack(side=tk.LEFT, padx=10)
+        ttk.Label(r3, text="T3 (>100€):").pack(side=tk.LEFT, padx=(10, 2))
         self.entry_st3 = ttk.Entry(r3, width=5); self.entry_st3.insert(0, str(self.config_data.get("shipping_tier3", 16.60))); self.entry_st3.pack(side=tk.LEFT, padx=2)
 
-        # Espansioni
-        exp_frame = ttk.LabelFrame(top_pane, text="Espansioni da Scansionare", padding=10)
-        exp_frame.pack(side=tk.RIGHT, fill=tk.Y, padx=(5, 0))
-        self.search_exp_listbox = tk.Listbox(exp_frame, selectmode=tk.EXTENDED, width=40, height=8, bg="#11111B", fg="#CDD6F4", relief=tk.FLAT)
-        exp_list_scroll = ttk.Scrollbar(exp_frame, orient=tk.VERTICAL, command=self.search_exp_listbox.yview)
+        # Lista espansioni più alta e leggibile
+        exp_frame = ttk.LabelFrame(top_pane, text="Espansioni da scansionare", padding=10)
+        exp_frame.grid(row=0, column=1, sticky="nsew")
+        exp_hint = ttk.Label(exp_frame, text="Ctrl/Shift + click per multi-selezione", style="Small.TLabel")
+        exp_hint.pack(anchor=tk.W, pady=(0, 4))
+        exp_list_wrap = tk.Frame(exp_frame, bg="#11111B")
+        exp_list_wrap.pack(fill=tk.BOTH, expand=True)
+        self.search_exp_listbox = tk.Listbox(
+            exp_list_wrap,
+            selectmode=tk.EXTENDED,
+            width=42,
+            height=16,
+            bg="#11111B",
+            fg="#CDD6F4",
+            selectbackground="#45475A",
+            selectforeground="#FFFFFF",
+            activestyle="none",
+            relief=tk.FLAT,
+            highlightthickness=0,
+            font=("Segoe UI", 10),
+            exportselection=False,
+        )
+        exp_list_scroll = ttk.Scrollbar(exp_list_wrap, orient=tk.VERTICAL, command=self.search_exp_listbox.yview)
         self.search_exp_listbox.configure(yscrollcommand=exp_list_scroll.set)
         self.search_exp_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         exp_list_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-        
-        self.btn_run_search = ttk.Button(frame, text="🚀 AVVIA RICERCA DI TEST SULLA SELEZIONE", command=self.start_test, style="Accent.TButton")
-        self.btn_run_search.pack(fill=tk.X, padx=20, pady=5)
 
-        # --- Contenitore Inferiore (Risultati + Anteprima) ---
-        bottom_pane = ttk.Frame(frame)
-        bottom_pane.pack(fill=tk.BOTH, expand=True, padx=20, pady=5)
+        # --- Risultati + anteprima ---
+        bottom_pane = tk.Frame(frame, bg="#1E1E2E")
+        bottom_pane.pack(fill=tk.BOTH, expand=True, padx=20, pady=(4, 12))
 
-        # Treeview
-        tree_frame = ttk.Frame(bottom_pane)
+        tree_frame = tk.Frame(bottom_pane, bg="#1E1E2E")
         tree_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         cols = ("blueprint", "card_name", "lang", "price1", "price2", "diff_abs", "diff_pct", "url", "coll_num")
         self.tree = ttk.Treeview(tree_frame, columns=cols, show='headings')
@@ -803,12 +866,11 @@ class MasterDashboard(tk.Tk):
         self.tree.bind("<Double-1>", self.on_double_click)
         self.tree.bind("<<TreeviewSelect>>", self.on_select)
 
-        # Anteprima e Azioni
-        action_frame = ttk.Frame(bottom_pane, width=250)
+        action_frame = tk.Frame(bottom_pane, bg="#1E1E2E", width=250)
         action_frame.pack(side=tk.RIGHT, fill=tk.Y, padx=(10, 0))
         action_frame.pack_propagate(False)
         
-        mkm_frame = ttk.LabelFrame(action_frame, text="Cardmarket", padding=5)
+        mkm_frame = ttk.LabelFrame(action_frame, text="Cardmarket", padding=8)
         mkm_frame.pack(fill=tk.X, pady=(0, 10))
         self.btn_mkm_view = ttk.Button(
             mkm_frame, text="Vedi su MKM", command=self.open_mkm_page, state=tk.DISABLED
@@ -817,7 +879,6 @@ class MasterDashboard(tk.Tk):
         self.lbl_mkm_info = ttk.Label(mkm_frame, text="", font=("Segoe UI", 9, "italic"))
         self.lbl_mkm_info.pack(pady=2)
 
-        # Anteprima su sfondo scuro (non bianco ttk default)
         self.lbl_image = tk.Label(
             action_frame,
             text="Seleziona carta",
@@ -885,7 +946,9 @@ class MasterDashboard(tk.Tk):
         langs = [l for l, v in self.search_lang_vars.items() if v.get()]
         rarities = [r for r, v in self.search_rarity_vars.items() if v.get()]
         
-        self.btn_run_search.config(text=f"RICERCA IN CORSO ({len(exp_ids)} espansioni)...", state=tk.DISABLED)
+        self.btn_run_search.config(text=self.BTN_AVVIA_BUSY, state=tk.DISABLED)
+        if hasattr(self, "lbl_search_status"):
+            self.lbl_search_status.config(text=f"In corso su {len(exp_ids)} espansioni…")
         
         for item in self.tree.get_children():
             self.tree.delete(item)
@@ -905,12 +968,7 @@ class MasterDashboard(tk.Tk):
             asyncio.set_event_loop(loop)
             
             for index, exp_id in enumerate(exp_ids):
-                self.after(
-                    0,
-                    lambda idx=index: self.btn_run_search.config(
-                        text=f"RICERCA IN CORSO ({idx+1}/{len(exp_ids)})..."
-                    ),
-                )
+                self.after(0, self._set_search_progress, index + 1, len(exp_ids))
                 blueprints_list = loop.run_until_complete(fetch_blueprints_for_expansion(exp_id))
                 blueprints_map = {str(bp["id"]): bp for bp in blueprints_list} if blueprints_list else {}
                 
@@ -963,12 +1021,21 @@ class MasterDashboard(tk.Tk):
             "deal" if deals else "scan",
         )
 
+    def _set_search_progress(self, idx, total_exp):
+        self.btn_run_search.config(text=self.BTN_AVVIA_BUSY)
+        if hasattr(self, "lbl_search_status"):
+            self.lbl_search_status.config(text=f"Espansione {idx}/{total_exp}…")
+
     def _on_fetch_complete(self, total):
-        self.btn_run_search.config(text="🚀 AVVIA RICERCA DI TEST SULLA SELEZIONE", state=tk.NORMAL)
+        self.btn_run_search.config(text=self.BTN_AVVIA_IDLE, state=tk.NORMAL)
+        if hasattr(self, "lbl_search_status"):
+            self.lbl_search_status.config(text=f"Completata — {total} risultati.")
         self.log(f"Ricerca completata: {total} risultati in tempo reale.", "info")
 
     def _on_fetch_error(self, err_msg):
-        self.btn_run_search.config(text="🚀 AVVIA RICERCA DI TEST SULLA SELEZIONE", state=tk.NORMAL)
+        self.btn_run_search.config(text=self.BTN_AVVIA_IDLE, state=tk.NORMAL)
+        if hasattr(self, "lbl_search_status"):
+            self.lbl_search_status.config(text="Errore — riprova.")
         self.log(f"Errore ricerca: {err_msg}", "error")
         messagebox.showerror("Errore API", f"Si è verificato un errore:\n{err_msg}")
 

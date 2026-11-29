@@ -63,6 +63,7 @@ if errorlevel 1 (
 echo.
 echo Avvio UI unica (master_dashboard.py) ...
 echo Prima schermata: scelta gioco (One Piece attivo; Pokemon/Magic predisposti).
+echo Poi: filtri in Ricerca e ricerca manuale (niente crawler in background).
 echo.
 "%VENV_PY%" master_dashboard.py
 set "EXIT_CODE=%ERRORLEVEL%"

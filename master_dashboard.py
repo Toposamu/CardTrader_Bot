@@ -456,7 +456,11 @@ class MasterDashboard(tk.Tk):
         self.btn_sync_db.pack(side=tk.RIGHT, padx=5)
 
         # ----- Lista Espansioni -----
-        f_exp = ttk.LabelFrame(frame, text="Espansioni (Tasto dx: Escludi/Includi)", padding=15)
+        f_exp = ttk.LabelFrame(
+            frame,
+            text="Espansioni — click destro: nascondi / mostra  ·  attive in alto, nascoste in grigio in fondo",
+            padding=15,
+        )
         f_exp.pack(fill=tk.BOTH, expand=True, padx=20, pady=10)
         
         self.exp_tree = ttk.Treeview(f_exp, columns=("name",), show='tree')
@@ -465,15 +469,17 @@ class MasterDashboard(tk.Tk):
         exp_scroll.pack(side=tk.RIGHT, fill=tk.Y)
         self.exp_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         
-        self.exp_tree.tag_configure("excluded", foreground="#585B70") # Grigio scuro per escluse
-        self.exp_tree.tag_configure("active", foreground="#A6E3A1")   # Verde per attive
+        # Attive evidenti; nascoste grigio chiaro in fondo (vedi _render_expansions)
+        self.exp_tree.tag_configure("section", foreground="#89B4FA", font=("Segoe UI", 10, "bold"))
+        self.exp_tree.tag_configure("excluded", foreground="#A6ADC8")  # grigio chiaro
+        self.exp_tree.tag_configure("active", foreground="#A6E3A1")
         
         self.exp_tree.bind("<Button-3>", self.toggle_exclude_expansion)
         
         self.all_expansions = []
         self.excluded_expansions = set()
         
-        # Caricamento configurazione locale per le esclusioni
+        # Preferenze ricerca (lingue ecc.) in config.json; visibilità espansioni → DB locale
         self.config_file = "config.json"
         self._load_local_config()
         
@@ -533,13 +539,26 @@ class MasterDashboard(tk.Tk):
     # LOGICA CATALOGO
     # ==========================================
     def _load_local_config(self):
+        """Carica preferenze UI (lingue/ricerca). La visibilità espansioni arriva dal DB."""
+        self.config_data = {}
         try:
             if os.path.exists(self.config_file):
                 with open(self.config_file, "r") as f:
-                    data = json.load(f)
-                    self.excluded_expansions = set(data.get("excluded_expansions", []))
-        except:
-            self.excluded_expansions = set()
+                    self.config_data = json.load(f)
+        except Exception:
+            self.config_data = {}
+        # Fallback legacy da config.json finché il DB non risponde
+        self.excluded_expansions = set(self.config_data.get("excluded_expansions", []))
+
+    def _sync_hidden_from_db(self, game_id: int):
+        """Allinea excluded_expansions al flag hidden del DB locale (fonte di verità)."""
+        try:
+            hidden = db_manager.get_hidden_expansion_ids(game_id)
+            if hidden or db_manager.get_synced_expansion_ids(game_id):
+                self.excluded_expansions = set(hidden)
+                self._save_local_config("excluded_expansions", list(self.excluded_expansions))
+        except Exception as e:
+            self.log(f"Visibilità DB non disponibile, uso config locale: {e}", "wait")
 
     def _save_local_config(self, key, value):
         try:
@@ -567,7 +586,7 @@ class MasterDashboard(tk.Tk):
         try:
             game_id = int(self.entry_game_id.get())
         except ValueError:
-            game_id = 15
+            game_id = self.game_id
         synced_ids = db_manager.get_synced_expansion_ids(game_id)
         all_exps, new_exps = check_new_expansions(game_id, synced_ids)
         
@@ -579,6 +598,7 @@ class MasterDashboard(tk.Tk):
             e["name"] = self.format_expansion_name(e.get("name", "Sconosciuta"))
             
         self.all_expansions = all_exps
+        self._sync_hidden_from_db(game_id)
         self.after(0, self._render_expansions)
         
         if new_exps:
@@ -595,9 +615,20 @@ class MasterDashboard(tk.Tk):
         
         active_list.sort(key=lambda x: x["name"])
         excluded_list.sort(key=lambda x: x["name"])
-        
+
+        self.exp_tree.insert(
+            '', tk.END, iid="__hdr_active",
+            text=f"▸ Attive ({len(active_list)}) — in scansione",
+            tags=("section",),
+        )
         for e in active_list:
             self.exp_tree.insert('', tk.END, iid=str(e["id"]), text=e["name"], tags=("active",))
+
+        self.exp_tree.insert(
+            '', tk.END, iid="__hdr_hidden",
+            text=f"▸ Nascoste ({len(excluded_list)}) — grigio, in fondo",
+            tags=("section",),
+        )
         for e in excluded_list:
             self.exp_tree.insert('', tk.END, iid=str(e["id"]), text=e["name"], tags=("excluded",))
             
@@ -606,8 +637,12 @@ class MasterDashboard(tk.Tk):
 
     def toggle_exclude_expansion(self, event):
         item_id = self.exp_tree.identify_row(event.y)
-        if not item_id: return
-        item_id_int = int(item_id)
+        if not item_id or item_id.startswith("__hdr_"):
+            return
+        try:
+            item_id_int = int(item_id)
+        except ValueError:
+            return
         
         is_hidden = item_id_int not in self.excluded_expansions
         if is_hidden:
@@ -618,12 +653,13 @@ class MasterDashboard(tk.Tk):
         try:
             game_id = int(self.entry_game_id.get())
         except ValueError:
-            game_id = 15
+            game_id = self.game_id
             
         threading.Thread(target=db_manager.set_expansion_visibility, args=(game_id, item_id_int, is_hidden), daemon=True).start()
         self._save_local_config("excluded_expansions", list(self.excluded_expansions))
         self._render_expansions()
-        self.log(f"Espansione {item_id_int} impostata come {'Nascosta' if is_hidden else 'Visibile'}.", "info")
+        name = next((e["name"] for e in self.all_expansions if e["id"] == item_id_int), str(item_id_int))
+        self.log(f"Espansione «{name}» → {'nascosta' if is_hidden else 'attiva'}.", "info")
 
     def check_expansions(self):
         try:

@@ -732,13 +732,15 @@ def get_active_expansions(game_id: int, only_visible: bool = False) -> list:
         ).fetchall()
         results = []
         for row in rows:
-            if only_visible and int(row["hidden"] or 0) == 1:
+            hidden = int(row["hidden"] or 0) == 1
+            if only_visible and hidden:
                 continue
             results.append(
                 {
                     "id": int(row["expansion_id"]),
                     "name": row["name"] or str(row["expansion_id"]),
                     "card_count": row["card_count"] or 0,
+                    "hidden": hidden,
                 }
             )
         increment_quota(reads=len(rows))
@@ -746,6 +748,22 @@ def get_active_expansions(game_id: int, only_visible: bool = False) -> list:
     except Exception as e:
         print(f"[LocalDB] Errore get_active_expansions: {e}")
         return []
+
+
+def get_hidden_expansion_ids(game_id: int) -> set[int]:
+    """ID espansioni marcate hidden nel DB locale."""
+    try:
+        _ensure_schema()
+        conn = _get_conn()
+        rows = conn.execute(
+            "SELECT expansion_id FROM expansions WHERE game_id=? AND hidden=1",
+            (game_id,),
+        ).fetchall()
+        increment_quota(reads=len(rows) if rows else 1)
+        return {int(r["expansion_id"]) for r in rows}
+    except Exception as e:
+        print(f"[LocalDB] Errore get_hidden_expansion_ids: {e}")
+        return set()
 
 
 def is_alert_new(blueprint_id: int, language: str, p1: float) -> bool:

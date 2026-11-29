@@ -204,6 +204,71 @@ def _extract_rarity(props: dict, bp_info: dict = None) -> str:
     ).strip()
 
 
+def _as_bool(val) -> bool:
+    """Normalizza boolean API (true/false, 1/0, stringhe)."""
+    if isinstance(val, bool):
+        return val
+    if val is None:
+        return False
+    if isinstance(val, (int, float)):
+        return bool(val)
+    s = str(val).strip().lower()
+    return s in ("1", "true", "yes", "y")
+
+
+def _listing_language(props: dict) -> str:
+    props = props or {}
+    raw = (
+        props.get("onepiece_language")
+        or props.get("mtg_language")
+        or props.get("pokemon_language")
+        or props.get("language")
+        or ""
+    )
+    return _normalize_language(raw)
+
+
+def _pokemon_variant_flags(props: dict) -> tuple[bool, bool]:
+    """(is_reverse, is_first_edition) da properties_hash listing."""
+    props = props or {}
+    return _as_bool(props.get("pokemon_reverse")), _as_bool(props.get("first_edition"))
+
+
+def _price_group_key(lang: str, props: dict, split_variants: bool) -> str:
+    """
+    Chiave di raggruppamento prezzi.
+    Su Pokémon reverse e first_edition NON devono mescolarsi con le versioni normali.
+    """
+    if not split_variants:
+        return lang
+    is_rev, is_1st = _pokemon_variant_flags(props)
+    parts = [lang]
+    if is_rev:
+        parts.append("rev")
+    if is_1st:
+        parts.append("1st")
+    return "|".join(parts)
+
+
+def _passes_variant_mode(flag: bool, mode: str) -> bool:
+    """mode: all | only | exclude."""
+    mode = (mode or "all").strip().lower()
+    if mode == "only":
+        return flag
+    if mode == "exclude":
+        return not flag
+    return True
+
+
+def _format_lang_label(lang: str, is_reverse: bool = False, is_first_edition: bool = False) -> str:
+    label = (lang or "").upper()
+    if is_first_edition:
+        label = f"{label}·1st"
+    if is_reverse:
+        label = f"{label}·R"
+    return label
+
+
 def resolve_card_image_url(blueprint_or_deal) -> str:
     """
     Costruisce l'URL pubblico CardTrader dal path blueprint (contiene l'id CT),
@@ -262,9 +327,13 @@ def resolve_card_image_url(blueprint_or_deal) -> str:
 def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages: list, selected_rarities: list, 
                      min_price: float, max_price: float, min_diff: float, min_diff_pct: float, only_zero: bool,
                      shipping_t1: float = 0.0, shipping_t2: float = 0.0, shipping_t3: float = 0.0,
-                     exclude_graded: bool = False):
+                     exclude_graded: bool = False, split_variants: bool = False,
+                     reverse_mode: str = "all", first_edition_mode: str = "all"):
     """
     Analizza i prodotti per trovare affari (price_gap), con protezione outlier e filtro carte gradate.
+
+    split_variants=True (Pokémon): raggruppa per lingua + pokemon_reverse + first_edition
+    così i prezzi reverse non si mescolano con i non-reverse.
     """
     # Force condition to Near Mint
     norm_selected = ["NEAR MINT"]
@@ -275,7 +344,7 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
     
     for blueprint_id_str, products in prices_data.items():
         bp_info = blueprints_map.get(blueprint_id_str, {}) or {}
-        lang_items = {}
+        group_items = {}
         
         for product in products:
             props = product.get('properties_hash') or {}
@@ -296,18 +365,18 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
                 continue
                 
             # Language filter
-            raw_lang = (
-                props.get('onepiece_language')
-                or props.get('mtg_language')
-                or props.get('pokemon_language')
-                or props.get('language')
-                or ''
-            )
-            lang = _normalize_language(raw_lang)
+            lang = _listing_language(props)
             if not lang:
                 continue
             if selected_lang_norm and lang not in selected_lang_norm:
                 continue
+
+            is_reverse, is_first_edition = _pokemon_variant_flags(props)
+            if split_variants:
+                if not _passes_variant_mode(is_reverse, reverse_mode):
+                    continue
+                if not _passes_variant_mode(is_first_edition, first_edition_mode):
+                    continue
 
             # Rarity filter (prodotto + fallback blueprint; match flessibile)
             rarity = _extract_rarity(props, bp_info)
@@ -327,15 +396,19 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
             price = price_cents / 100.0
             if not can_sell_via_hub:
                 price += _get_shipping_cost(price, shipping_t1, shipping_t2, shipping_t3)
-                
-            lang_items.setdefault(lang, []).append({
+
+            group_key = _price_group_key(lang, props, split_variants)
+            group_items.setdefault(group_key, []).append({
                 "landed": price,
                 "base": price_cents / 100.0,
-                "product": product
+                "product": product,
+                "lang": lang,
+                "is_reverse": is_reverse,
+                "is_first_edition": is_first_edition,
             })
             
-        # Deal detection per language
-        for lang, items in lang_items.items():
+        # Deal detection per gruppo (lingua ± varianti Pokémon)
+        for _group_key, items in group_items.items():
             if len(items) < 2:
                 continue
                 
@@ -358,6 +431,9 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
             price1 = item1['landed']
             price1_base = item1['base']
             cheapest_product = item1['product']
+            lang = item1['lang']
+            is_reverse = item1['is_reverse']
+            is_first_edition = item1['is_first_edition']
             
             # 2. Trova il Prezzo 2 (diverso venditore)
             price2 = None
@@ -443,6 +519,9 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
                     "image_url": img_url,
                     "card_market_ids": [str(x) for x in cm_ids if x is not None and str(x).strip()],
                     "language": lang,
+                    "language_label": _format_lang_label(lang, is_reverse, is_first_edition),
+                    "pokemon_reverse": bool(is_reverse),
+                    "first_edition": bool(is_first_edition),
                     "price1": round(price1, 2),
                     "price2": round(price2, 2),
                     "diff_abs": round(diff_abs, 2),
@@ -474,14 +553,15 @@ async def run_scan_for_expansion(expansion_id: int, filters: dict = None):
             print(f"[Engine] Nessun prodotto per l'espansione {expansion_id}")
             return []
             
+        game_id = 15
+        if blueprints_list:
+            game_id = blueprints_list[0].get("game_id", 15)
+        split_variants = bool(filters.get("split_variants", int(game_id) == 5))
+
         # 1. RACCOLTA PREZZI COMPLETA (DB CACHE)
         print(f"[Engine] Raccolta di tutti i prezzi per l'espansione {expansion_id}...")
-        all_prices = collect_all_prices(products_dict, blueprints_map)
+        all_prices = collect_all_prices(products_dict, blueprints_map, split_variants=split_variants)
         if all_prices:
-            game_id = 15  # Default a One Piece, si può prendere da blueprints_list se necessario
-            if blueprints_list:
-                game_id = blueprints_list[0].get("game_id", 15)
-            
             written = db_manager.upsert_card_prices_batch(game_id, expansion_id, all_prices)
             print(f"[Engine] [DB] Salvati/Aggiornati {written}/{len(all_prices)} record di prezzo per l'espansione {expansion_id}")
             
@@ -500,7 +580,10 @@ async def run_scan_for_expansion(expansion_id: int, filters: dict = None):
             shipping_t1=float(filters.get("shipping_tier1", 3.6)),
             shipping_t2=float(filters.get("shipping_tier2", 7.9)),
             shipping_t3=float(filters.get("shipping_tier3", 16.6)),
-            exclude_graded=filters.get("exclude_graded", False)
+            exclude_graded=filters.get("exclude_graded", False),
+            split_variants=split_variants,
+            reverse_mode=filters.get("reverse_mode", "all"),
+            first_edition_mode=filters.get("first_edition_mode", "all"),
         )
         
         print(f"[Engine] Trovati {len(deals)} potenziali affari!")
@@ -519,7 +602,7 @@ async def run_scan_for_expansion(expansion_id: int, filters: dict = None):
 # PRICE CACHE — Raccolta completa prezzi (non solo deal)                      #
 # --------------------------------------------------------------------------- #
 
-def collect_all_prices(prices_data: dict, blueprints_map: dict) -> list:
+def collect_all_prices(prices_data: dict, blueprints_map: dict, split_variants: bool = False) -> list:
     """
     Raccoglie TUTTI i prezzi di tutte le carte/lingue senza filtri di "deal".
     
@@ -528,6 +611,9 @@ def collect_all_prices(prices_data: dict, blueprints_map: dict) -> list:
     - p2: secondo prezzo più basso NM (benchmark di mercato)
     - offers_count: quante offerte NM esistono per quella lingua
     
+    Con split_variants (Pokémon) la chiave `lang` include suffissi |rev / |1st
+    per non mischiare reverse e non-reverse nella cache prezzi.
+
     Restituisce una lista di dict pronti per upsert_card_prices_batch:
     [
       {blueprint_id, lang, p1, p2, offers_count, card_name, expansion_id},
@@ -551,25 +637,18 @@ def collect_all_prices(prices_data: dict, blueprints_map: dict) -> list:
             if user_info.get('on_vacation', False):
                 continue
             
-            # Lingua (supporto sia One Piece che altri giochi)
-            raw_lang = (
-                props.get('onepiece_language')
-                or props.get('mtg_language')
-                or props.get('pokemon_language')
-                or props.get('language')
-                or ''
-            )
-            lang = _normalize_language(raw_lang)
+            lang = _listing_language(props)
             if not lang:
                 continue
             
             price_cents = _product_price_cents(product)
             if price_cents <= 0:
                 continue
-            
-            lang_items.setdefault(lang, []).append(price_cents)
+
+            group_key = _price_group_key(lang, props, split_variants)
+            lang_items.setdefault(group_key, []).append(price_cents)
         
-        # Per ogni lingua raccolta, calcola p1 e p2
+        # Per ogni gruppo raccolta, calcola p1 e p2
         for lang, cents_list in lang_items.items():
             if not cents_list:
                 continue

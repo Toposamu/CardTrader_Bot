@@ -30,13 +30,38 @@ from engine_async import (
     fetch_blueprints_for_expansion,
     resolve_card_image_url,
 )
-from catalog_sync import check_new_expansions, sync_expansion_cards
+from catalog_sync import (
+    check_new_expansions,
+    sync_expansion_cards,
+    refresh_game_meta,
+    GAME_POKEMON,
+    GAME_ONE_PIECE,
+)
 
 # Colori per i log
 COLORS = {
     "info": "#4FC3F7", "deal": "#66BB6A", "scan": "#FFA726",
     "error": "#EF5350", "wait": "#AB47BC", "system": "#B0BEC5",
 }
+
+# Path CardMarket per gioco (idProduct locale, niente scrape)
+MKM_GAME_PATH = {
+    GAME_ONE_PIECE: "OnePiece",
+    GAME_POKEMON: "Pokemon",
+    1: "Magic",
+}
+
+POKEMON_FALLBACK_RARITIES = [
+    "Common", "Uncommon", "Rare", "Holo Rare", "Promo", "Ultra Rare",
+    "Secret Rare", "Shiny Holo Rare", "ACE Rare", "Fixed", "No Rarity",
+    "Oversized", "Illustration Rare", "Special Illustration Rare",
+    "Shiny Ultra Rare", "Futuristic Rare", "Double Rare",
+]
+
+ONE_PIECE_FALLBACK_RARITIES = [
+    "Common", "Uncommon", "Rare", "Super Rare", "Secret Rare",
+    "Alternate Art", "Promo", "Leader", "Special", "DON!!",
+]
 
 
 def _resolve_asset(*parts: str) -> str:
@@ -63,10 +88,10 @@ SUPPORTED_GAMES = [
         "accent": "#E6452F",
     },
     {
-        "id": None,
+        "id": GAME_POKEMON,
         "name": "Pokémon",
-        "enabled": False,
-        "blurb": "In arrivo",
+        "enabled": True,
+        "blurb": "Attivo — sync on-demand",
         "logo": "logo_pokemon.png",
         "accent": "#2890C8",
     },
@@ -442,42 +467,76 @@ class MasterDashboard(tk.Tk):
     def fetch_languages_thread(self):
         threading.Thread(target=self._run_fetch_dynamic_filters, daemon=True).start()
 
+    def _game_config_section(self) -> dict:
+        """Preferenze ricerca per gioco (non mischiare rarità OP con Pokémon)."""
+        by_game = self.config_data.get("by_game") or {}
+        section = by_game.get(str(self.game_id))
+        if isinstance(section, dict):
+            return section
+        # Retrocompat One Piece: chiavi top-level
+        if self.game_id == GAME_ONE_PIECE:
+            return {
+                "langs": self.config_data.get("langs"),
+                "rarities": self.config_data.get("rarities"),
+                "reverse_mode": self.config_data.get("reverse_mode", "all"),
+                "first_edition_mode": self.config_data.get("first_edition_mode", "all"),
+            }
+        return {}
+
+    def _save_game_config_keys(self, updates: dict):
+        by_game = {}
+        if os.path.exists(self.config_file):
+            try:
+                with open(self.config_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+            except Exception:
+                data = {}
+        else:
+            data = {}
+        by_game = data.get("by_game") or {}
+        section = dict(by_game.get(str(self.game_id)) or {})
+        section.update(updates)
+        by_game[str(self.game_id)] = section
+        data["by_game"] = by_game
+        # Retrocompat OP
+        if self.game_id == GAME_ONE_PIECE:
+            for k, v in updates.items():
+                data[k] = v
+        try:
+            with open(self.config_file, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=4)
+            self.config_data = data
+        except Exception as e:
+            self.log(f"Errore salvataggio config gioco: {e}", "error")
+
     def _run_fetch_dynamic_filters(self):
-        """Ad ogni apertura: lingue/rarità da API + catalogo locale (spazio UI per +1–2 voci)."""
+        """Ad ogni apertura: lingue/rarità da API + catalogo locale (UI dinamica)."""
         game_id = self.game_id
         lang_list = []
         rarity_from_api = []
         try:
-            url = f"https://api.cardtrader.com/api/v2/categories?game_id={game_id}"
-            headers = {"Authorization": f"Bearer {os.getenv('CARDTRADER_API_KEY')}"}
-            resp = httpx.get(url, headers=headers, timeout=10.0)
-            resp.raise_for_status()
-            cats = resp.json()
-
-            for c in cats:
-                if "Single Card" in c.get("name", "") or c.get("id") == 192:
-                    for p in c.get("properties", []):
-                        pname = (p.get("name") or "").lower()
-                        vals = p.get("possible_values") or []
-                        if "language" in pname and vals:
-                            lang_list = list(vals)
-                        if "rarity" in pname and vals:
-                            rarity_from_api = list(vals)
+            from catalog_sync import fetch_category_filters
+            lang_list, rarity_from_api = fetch_category_filters(game_id)
+            if lang_list:
+                db_manager.update_available_languages(lang_list, game_id=game_id)
+            if rarity_from_api:
+                db_manager.update_available_rarities(rarity_from_api, game_id=game_id)
         except Exception as e:
             self.after(0, self.log, f"Errore fetch filtri API: {e}", "error")
 
         if not lang_list:
-            settings = db_manager.get_crawler_settings()
-            lang_list = settings.get("available_languages") or ["en", "jp", "it"]
+            lang_list = db_manager.get_available_languages(game_id) or ["en", "jp", "it"]
 
         rarity_local = db_manager.get_known_rarities(game_id)
-        fallback_rarities = [
-            "Common", "Uncommon", "Rare", "Super Rare", "Secret Rare",
-            "Alternate Art", "Promo", "Leader", "Special", "DON!!",
-        ]
+        rarity_saved = db_manager.get_available_rarities(game_id)
+        fallback_rarities = (
+            POKEMON_FALLBACK_RARITIES
+            if game_id == GAME_POKEMON
+            else ONE_PIECE_FALLBACK_RARITIES
+        )
         rarity_list = []
         seen = set()
-        for r in list(rarity_from_api) + list(rarity_local) + fallback_rarities:
+        for r in list(rarity_from_api) + list(rarity_saved) + list(rarity_local) + fallback_rarities:
             key = str(r).strip()
             if not key or key.lower() in seen:
                 continue
@@ -512,7 +571,8 @@ class MasterDashboard(tk.Tk):
     def _render_languages(self, lang_list):
         if not hasattr(self, "search_lang_frame"):
             return
-        saved = self.config_data.get("langs", list(lang_list))
+        game_cfg = self._game_config_section()
+        saved = game_cfg.get("langs") or self.config_data.get("langs") or list(lang_list)
         self._render_filter_checkboxes(
             self.search_lang_frame, lang_list, saved, "search_lang_vars", spare_slots=2
         )
@@ -520,7 +580,8 @@ class MasterDashboard(tk.Tk):
     def _render_rarities(self, rarity_list):
         if not hasattr(self, "search_rarity_frame"):
             return
-        saved = self.config_data.get("rarities", list(rarity_list))
+        game_cfg = self._game_config_section()
+        saved = game_cfg.get("rarities") or self.config_data.get("rarities") or list(rarity_list)
         self._render_filter_checkboxes(
             self.search_rarity_frame, rarity_list, saved, "search_rarity_vars", spare_slots=2
         )
@@ -574,9 +635,12 @@ class MasterDashboard(tk.Tk):
 
     def _run_startup_sync(self):
         game_id = self.game_id
-        synced_ids = db_manager.get_synced_expansion_ids(game_id)
-        all_exps, new_exps = check_new_expansions(game_id, synced_ids)
-        
+        try:
+            meta_report, all_exps, new_exps = refresh_game_meta(game_id)
+        except Exception as e:
+            self.after(0, lambda: self.exp_tree.insert('', tk.END, text=f"Errore sync meta: {e}"))
+            return
+
         if not all_exps:
             self.after(0, lambda: self.exp_tree.insert('', tk.END, text="Errore nel caricamento espansioni!"))
             return
@@ -587,11 +651,34 @@ class MasterDashboard(tk.Tk):
         self.all_expansions = all_exps
         self._sync_hidden_from_db(game_id)
         self.after(0, self._render_expansions)
-        
-        if new_exps:
+        self.after(
+            0,
+            self.log,
+            f"Lista espansioni: {meta_report.get('expansions_total', len(all_exps))} "
+            f"(nuove vs JSON: {meta_report.get('new_vs_json', 0)}; "
+            f"senza blueprints: {meta_report.get('unsynced_blueprints', 0)}).",
+            "info",
+        )
+
+        # One Piece: auto-sync blueprints delle nuove (catalogo piccolo).
+        # Pokémon: NON sync di massa — blueprints alla ricerca prezzi sul set.
+        if game_id != GAME_POKEMON and new_exps:
             exp_ids = [e["id"] for e in new_exps]
-            self.after(0, lambda: self.btn_sync_db.config(state=tk.DISABLED, text=f"Auto-Sync di {len(new_exps)} nuove espansioni..."))
+            self.after(
+                0,
+                lambda: self.btn_sync_db.config(
+                    state=tk.DISABLED,
+                    text=f"Auto-Sync di {len(new_exps)} nuove espansioni...",
+                ),
+            )
             self._run_sync_db_cards(game_id, exp_ids, background=True)
+        elif game_id == GAME_POKEMON:
+            self.after(
+                0,
+                self.log,
+                "Pokémon: catalogo carte on-demand (alla ricerca sull'espansione).",
+                "system",
+            )
 
     def _render_expansions(self):
         for item in self.exp_tree.get_children():
@@ -655,11 +742,23 @@ class MasterDashboard(tk.Tk):
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         try:
-            report = loop.run_until_complete(perform_global_catalog_sync(game_id, force_update_all=True))
+            # Pokémon: force_update_all non scarica tutti i blueprints (vedi catalog_sync)
+            report = loop.run_until_complete(
+                perform_global_catalog_sync(game_id, force_update_all=(game_id != GAME_POKEMON))
+            )
             new_exps = report.get("new_exps", [])
             updated_exps = report.get("updated_exps", [])
-            
-            if not new_exps and not updated_exps:
+
+            if report.get("skipped_full_blueprint_sync"):
+                meta = report.get("meta") or {}
+                self.after(
+                    0,
+                    self.log,
+                    f"Pokémon meta ok: {meta.get('expansions_total', '?')} espansioni in lista. "
+                    "Niente sync carte di massa — usa Ricerca sul set.",
+                    "system",
+                )
+            elif not new_exps and not updated_exps:
                 self.after(0, self.log, "Nessuna novità: il database era già aggiornato.", "system")
             else:
                 if new_exps:
@@ -676,6 +775,14 @@ class MasterDashboard(tk.Tk):
             self.after(0, lambda: self.btn_check_expansions.config(state=tk.NORMAL))
 
     def sync_db_cards(self):
+        if self.game_id == GAME_POKEMON:
+            messagebox.showinfo(
+                "Pokémon",
+                "Con ~863 espansioni non sincronizziamo tutte le carte in blocco.\n\n"
+                "Apri Ricerca, seleziona le espansioni e avvia: "
+                "i blueprints di quel set si aggiornano al volo.",
+            )
+            return
         self.btn_sync_db.config(state=tk.DISABLED, text="Sincronizzazione in corso...")
         threading.Thread(target=self._run_full_sync_thread, daemon=True).start()
 
@@ -795,6 +902,26 @@ class MasterDashboard(tk.Tk):
         self.search_rarity_frame.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self.search_rarity_vars = {}
         ttk.Label(self.search_rarity_frame, text="Caricamento...").pack(side=tk.LEFT, padx=3)
+
+        # Filtri Pokémon: reverse holo / first edition (stesso sniper, gruppi prezzo separati)
+        game_cfg = self._game_config_section()
+        self.var_reverse_mode = tk.StringVar(value=game_cfg.get("reverse_mode", "all"))
+        self.var_first_edition_mode = tk.StringVar(
+            value=game_cfg.get("first_edition_mode", "all")
+        )
+        if self.game_id == GAME_POKEMON:
+            r_poke = ttk.Frame(param_frame)
+            r_poke.pack(fill=tk.X, pady=3)
+            ttk.Label(r_poke, text="Reverse:").pack(side=tk.LEFT, padx=2)
+            for label, val in (("Tutti", "all"), ("Solo R", "only"), ("No R", "exclude")):
+                ttk.Radiobutton(
+                    r_poke, text=label, value=val, variable=self.var_reverse_mode
+                ).pack(side=tk.LEFT, padx=2)
+            ttk.Label(r_poke, text="1st Ed:").pack(side=tk.LEFT, padx=(12, 2))
+            for label, val in (("Tutti", "all"), ("Solo 1st", "only"), ("No 1st", "exclude")):
+                ttk.Radiobutton(
+                    r_poke, text=label, value=val, variable=self.var_first_edition_mode
+                ).pack(side=tk.LEFT, padx=2)
 
         r3 = ttk.Frame(param_frame); r3.pack(fill=tk.X, pady=3)
         ttk.Label(r3, text="Sped T1 (<20€):").pack(side=tk.LEFT, padx=2)
@@ -918,8 +1045,15 @@ class MasterDashboard(tk.Tk):
             
             langs = [l for l, v in self.search_lang_vars.items() if v.get()]
             rarities = [r for r, v in self.search_rarity_vars.items() if v.get()]
-            self._save_local_config("langs", langs)
-            self._save_local_config("rarities", rarities)
+            game_updates = {
+                "langs": langs,
+                "rarities": rarities,
+                "reverse_mode": getattr(self, "var_reverse_mode", tk.StringVar(value="all")).get(),
+                "first_edition_mode": getattr(
+                    self, "var_first_edition_mode", tk.StringVar(value="all")
+                ).get(),
+            }
+            self._save_game_config_keys(game_updates)
             self._save_local_config("zero_only", self.var_zero.get())
             self._save_local_config("exclude_graded", self.var_exc_grad.get())
         except Exception as e:
@@ -945,6 +1079,10 @@ class MasterDashboard(tk.Tk):
 
         langs = [l for l, v in self.search_lang_vars.items() if v.get()]
         rarities = [r for r, v in self.search_rarity_vars.items() if v.get()]
+        reverse_mode = getattr(self, "var_reverse_mode", tk.StringVar(value="all")).get()
+        first_edition_mode = getattr(
+            self, "var_first_edition_mode", tk.StringVar(value="all")
+        ).get()
         
         self.btn_run_search.config(text=self.BTN_AVVIA_BUSY, state=tk.DISABLED)
         if hasattr(self, "lbl_search_status"):
@@ -958,18 +1096,45 @@ class MasterDashboard(tk.Tk):
 
         threading.Thread(target=self._run_async_fetch_multi, args=(
             exp_ids, langs, rarities, p_min, p_max, d_min, dp_min, 
-            self.var_zero.get(), self.var_exc_grad.get(), t1, t2, t3
+            self.var_zero.get(), self.var_exc_grad.get(), t1, t2, t3,
+            reverse_mode, first_edition_mode,
         ), daemon=True).start()
 
-    def _run_async_fetch_multi(self, exp_ids, langs, rarities, p_min, p_max, d_min, dp_min, zero_only, exclude_graded, t1, t2, t3):
+    def _run_async_fetch_multi(
+        self,
+        exp_ids,
+        langs,
+        rarities,
+        p_min,
+        p_max,
+        d_min,
+        dp_min,
+        zero_only,
+        exclude_graded,
+        t1,
+        t2,
+        t3,
+        reverse_mode="all",
+        first_edition_mode="all",
+    ):
         total = 0
+        split_variants = self.game_id == GAME_POKEMON
         try:
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             
             for index, exp_id in enumerate(exp_ids):
                 self.after(0, self._set_search_progress, index + 1, len(exp_ids))
+                # Blueprint/catalog refresh on-demand per espansione (modello Pokémon)
+                exp_name = next(
+                    (e.get("name") for e in getattr(self, "all_expansions", []) if e.get("id") == exp_id),
+                    None,
+                )
                 blueprints_list = loop.run_until_complete(fetch_blueprints_for_expansion(exp_id))
+                if blueprints_list:
+                    db_manager.save_blueprints_batch(
+                        self.game_id, exp_id, blueprints_list, expansion_name=exp_name
+                    )
                 blueprints_map = {str(bp["id"]): bp for bp in blueprints_list} if blueprints_list else {}
                 
                 data = loop.run_until_complete(fetch_expansion_products(exp_id))
@@ -987,6 +1152,9 @@ class MasterDashboard(tk.Tk):
                     shipping_t2=t2,
                     shipping_t3=t3,
                     exclude_graded=exclude_graded,
+                    split_variants=split_variants,
+                    reverse_mode=reverse_mode,
+                    first_edition_mode=first_edition_mode,
                 )
                 # Live: aggiorna la tree espansione per espansione (niente attesa fine ciclo)
                 batch = list(deals)
@@ -1006,7 +1174,7 @@ class MasterDashboard(tk.Tk):
                 values=(
                     d["blueprint_id"],
                     d.get("card_name", "Sconosciuto"),
-                    d["language"].upper(),
+                    d.get("language_label") or d["language"].upper(),
                     f"{d['price1']}€",
                     f"{d['price2']}€",
                     f"{d['diff_abs']}€",
@@ -1107,7 +1275,8 @@ class MasterDashboard(tk.Tk):
             )
             return
         mkm_id = ids[0]
-        url = f"https://www.cardmarket.com/en/OnePiece/Products?idProduct={mkm_id}"
+        mkm_path = MKM_GAME_PATH.get(self.game_id, "OnePiece")
+        url = f"https://www.cardmarket.com/en/{mkm_path}/Products?idProduct={mkm_id}"
         self.lbl_mkm_info.config(text=f"idProduct={mkm_id}")
         webbrowser.open(url)
 

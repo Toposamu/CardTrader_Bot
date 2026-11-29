@@ -463,6 +463,12 @@ def save_blueprints_batch(
             bp_id = int(bp.get("id"))
             props = bp.get("fixed_properties") or {}
             img = bp.get("image") or {}
+            rarity = (
+                props.get("onepiece_rarity")
+                or props.get("pokemon_rarity")
+                or props.get("mtg_rarity")
+                or props.get("rarity")
+            )
             rows.append(
                 (
                     game_id,
@@ -470,7 +476,7 @@ def save_blueprints_batch(
                     bp_id,
                     bp.get("name"),
                     props.get("collector_number"),
-                    props.get("onepiece_rarity"),
+                    rarity,
                     img.get("url"),
                     str(props.get("tcgplayer_id") or "") or None,
                     _cardmarket_ids_for_storage(bp),
@@ -687,14 +693,95 @@ def set_crawler_settings(settings: dict):
         print(f"[LocalDB] Errore salvataggio settings: {e}")
 
 
-def update_available_languages(langs: list):
+def update_available_languages(langs: list, game_id: int = None):
+    """Persiste lingue disponibili; con game_id le salva anche per-gioco."""
     try:
         cur = _read_system_doc("settings") or {}
-        cur["available_languages"] = langs
+        langs_clean = [str(x) for x in (langs or []) if str(x).strip()]
+        if game_id is None:
+            cur["available_languages"] = langs_clean
+        else:
+            by_game = cur.get("available_languages_by_game") or {}
+            by_game[str(int(game_id))] = langs_clean
+            cur["available_languages_by_game"] = by_game
+            # Retrocompat: One Piece resta anche sul campo globale
+            if int(game_id) == 15:
+                cur["available_languages"] = langs_clean
         _write_system_doc("settings", cur)
         increment_quota(writes=1)
     except Exception as e:
         print(f"[LocalDB] Errore aggiornamento lingue: {e}")
+
+
+def get_available_languages(game_id: int = None) -> list:
+    """Lingue salvate in locale (per gioco se disponibile)."""
+    try:
+        cur = _read_system_doc("settings") or {}
+        if game_id is not None:
+            by_game = cur.get("available_languages_by_game") or {}
+            langs = by_game.get(str(int(game_id)))
+            if langs:
+                return list(langs)
+        return list(cur.get("available_languages") or [])
+    except Exception as e:
+        print(f"[LocalDB] Errore get_available_languages: {e}")
+        return []
+
+
+def update_available_rarities(rarities: list, game_id: int):
+    """Persiste rarità categorie/API per gioco (filtri dinamici)."""
+    try:
+        cur = _read_system_doc("settings") or {}
+        by_game = cur.get("available_rarities_by_game") or {}
+        by_game[str(int(game_id))] = [str(x) for x in (rarities or []) if str(x).strip()]
+        cur["available_rarities_by_game"] = by_game
+        _write_system_doc("settings", cur)
+        increment_quota(writes=1)
+    except Exception as e:
+        print(f"[LocalDB] Errore aggiornamento rarità: {e}")
+
+
+def get_available_rarities(game_id: int) -> list:
+    try:
+        cur = _read_system_doc("settings") or {}
+        by_game = cur.get("available_rarities_by_game") or {}
+        return list(by_game.get(str(int(game_id))) or [])
+    except Exception as e:
+        print(f"[LocalDB] Errore get_available_rarities: {e}")
+        return []
+
+
+def upsert_expansion_list(game_id: int, expansions: list) -> int:
+    """
+    Registra metadati espansioni (id/nome) senza marcare synced né scaricare blueprints.
+    Usato all'apertura Pokémon: lista completa locale, catalogo carte on-demand.
+    """
+    if not expansions:
+        return 0
+    _ensure_schema()
+    written = 0
+    with _write_lock:
+        conn = _get_conn()
+        for exp in expansions:
+            try:
+                exp_id = int(exp.get("id"))
+            except (TypeError, ValueError):
+                continue
+            name = exp.get("name") or str(exp_id)
+            conn.execute(
+                """
+                INSERT INTO expansions(game_id, expansion_id, name, synced, card_count)
+                VALUES (?,?,?,?,?)
+                ON CONFLICT(game_id, expansion_id) DO UPDATE SET
+                    name=COALESCE(excluded.name, expansions.name)
+                """,
+                (int(game_id), exp_id, name, 0, 0),
+            )
+            written += 1
+        conn.commit()
+    if written:
+        increment_quota(writes=written)
+    return written
 
 
 def test_upload() -> None:

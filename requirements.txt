@@ -1,4 +1,4 @@
 firebase-admin
 httpx
 python-dotenv
-Pillow
+Pillow==13.0.0

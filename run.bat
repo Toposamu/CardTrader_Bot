@@ -79,6 +79,15 @@ if not exist "%VENV_PY%" (
             set "NEED_VENV=1"
         )
     )
+
+    REM Ricrea se Pillow e' inconsistente (Core vs package, es. 13.0.0 vs 12.2.0)
+    if "!NEED_VENV!"=="0" (
+        "%VENV_PY%" -c "from PIL import Image" >nul 2>&1
+        if errorlevel 1 (
+            echo Pillow nel .venv non importa ^(mismatch Core/package^) — ricreo.
+            set "NEED_VENV=1"
+        )
+    )
 )
 
 if "!NEED_VENV!"=="1" (
@@ -131,6 +140,29 @@ if errorlevel 1 (
     exit /b 1
 )
 
+REM Forza Pillow pulito se restano file misti (Core 13 + package 12, ecc.)
+"%VENV_PY%" -c "from PIL import Image" >nul 2>&1
+if errorlevel 1 (
+    echo.
+    echo Pillow inconsistente dopo install — forzo reinstall pulito ...
+    "%VENV_PY%" -m pip uninstall -y Pillow pillow 2>nul
+    if exist ".venv\Lib\site-packages\PIL" rmdir /s /q ".venv\Lib\site-packages\PIL" 2>nul
+    for /d %%D in (".venv\Lib\site-packages\pillow-*.dist-info") do rmdir /s /q "%%D" 2>nul
+    for /d %%D in (".venv\Lib\site-packages\Pillow-*.dist-info") do rmdir /s /q "%%D" 2>nul
+    "%VENV_PY%" -m pip install --force-reinstall --no-cache-dir "Pillow==13.0.0"
+    if errorlevel 1 (
+        echo [ERRORE] Reinstall Pillow fallita.
+        pause
+        exit /b 1
+    )
+    "%VENV_PY%" -c "from PIL import Image; print('Pillow OK', Image.__version__)"
+    if errorlevel 1 (
+        echo [ERRORE] Pillow ancora rotto dopo reinstall. Cancella .venv e rilancia.
+        pause
+        exit /b 1
+    )
+)
+
 echo.
 echo Avvio UI unica (master_dashboard.py) ...
 echo Prima schermata: scelta gioco (One Piece attivo; Pokemon/Magic predisposti).
@@ -143,6 +175,7 @@ if not "%EXIT_CODE%"=="0" (
     echo.
     echo [ERRORE] L'applicazione e' terminata con codice %EXIT_CODE%.
     echo Controlla .env ^(CARDTRADER_API_KEY^). I dati locali sono in data\.
+    echo Se vedi errore Pillow Core/package, cancella .venv e rilancia run.bat.
     pause
 )
 

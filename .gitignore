@@ -3,7 +3,7 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# Virtual environment
+# Virtual environment (never commit — tracked .venv caused Pillow Core/package mismatch on checkout)
 .venv/
 venv/
 ENV/
@@ -19,14 +19,4 @@ firebase_key.json
 
 # Database / Local logs
 config.json
-data/
-*.db
-*.db-journal
-*.db-wal
-*.db-shm
 *.log
-
-# PyInstaller
-build/
-dist/
-*.spec.bak

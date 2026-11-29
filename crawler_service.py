@@ -134,7 +134,12 @@ async def run_full_maintenance_cycle(settings, force_full_sync: bool = False):
     gap_pct_threshold = settings.get("min_gap_pct", 150) / 100 + 1 # es 150% -> 2.5 ratio
     gap_euro_threshold = settings.get("min_gap_euro", 100)
     use_visibility = settings.get("use_visibility_filter", True)
-    global_filters = settings.get("global_filters", {})
+    global_filters = dict(settings.get("global_filters", {}) or {})
+    # CT Zero + tier spedizione: chiavi top-level settings → motore sniper
+    global_filters.setdefault("only_zero", settings.get("only_zero", False))
+    global_filters.setdefault("shipping_tier1", settings.get("shipping_tier1", 3.60))
+    global_filters.setdefault("shipping_tier2", settings.get("shipping_tier2", 7.90))
+    global_filters.setdefault("shipping_tier3", settings.get("shipping_tier3", 16.60))
 
     msg = "🚀 INIZIO CICLO SNIPER"
     db_manager.update_crawler_activity(msg)
@@ -153,7 +158,7 @@ async def run_full_maintenance_cycle(settings, force_full_sync: bool = False):
         for u in report["updated_exps"]:
             db_manager.add_remote_log(f"🔄 Aggiornata '{u['name']}': +{u['added_cards']} carte.", "info") 
     
-    # 2. Caricamento lista espansioni da FIRESTORE (rispetta il filtro visibilità)
+    # 2. Espansioni dal DB locale (rispetta filtro visibilità)
     expansions = db_manager.get_active_expansions(15, only_visible=use_visibility)
     
     if not expansions:

@@ -414,6 +414,20 @@ def get_cards(collection: str) -> list[dict]:
     return [{"id": doc.id, **doc.to_dict()} for doc in docs]
 
 
+def _cardmarket_ids_for_storage(bp: dict) -> Optional[str]:
+    """ID MKM dal blueprint: preferisci card_market_ids (top-level), non fixed_properties."""
+    ids = bp.get("card_market_ids")
+    if isinstance(ids, list) and ids:
+        cleaned = [str(x).strip() for x in ids if x is not None and str(x).strip()]
+        if cleaned:
+            return ",".join(cleaned)
+    # Legacy: chiave singola top-level o in fixed_properties (spesso vuota)
+    for raw in (bp.get("cardmarket_id"), (bp.get("fixed_properties") or {}).get("cardmarket_id")):
+        if raw is not None and str(raw).strip():
+            return str(raw).strip()
+    return None
+
+
 def save_blueprints_batch(
     game_id: int, expansion_id: int, blueprints: list, expansion_name: str = None
 ) -> None:
@@ -459,7 +473,7 @@ def save_blueprints_batch(
                     props.get("onepiece_rarity"),
                     img.get("url"),
                     str(props.get("tcgplayer_id") or "") or None,
-                    str(props.get("cardmarket_id") or "") or None,
+                    _cardmarket_ids_for_storage(bp),
                     "",
                     "",
                     "",

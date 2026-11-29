@@ -265,6 +265,9 @@ class MasterDashboard(tk.Tk):
             self.sections[section_name].pack(fill=tk.BOTH, expand=True)
             self.active_section = section_name
             self.log(f"Navigato verso: {section_name}", "info")
+            # Ad ogni apertura Ricerca: refresh lingue/rarità da API+DB
+            if section_name == "ricerca":
+                self.fetch_languages_thread()
             
         # Highlight bottone attivo (Semplice)
         buttons = {
@@ -490,50 +493,94 @@ class MasterDashboard(tk.Tk):
     # LOGICA LINGUE E CATALOGO
     # ==========================================
     def fetch_languages_thread(self):
-        threading.Thread(target=self._run_fetch_languages, daemon=True).start()
+        threading.Thread(target=self._run_fetch_dynamic_filters, daemon=True).start()
 
-    def _run_fetch_languages(self):
+    def _run_fetch_dynamic_filters(self):
+        """Ad ogni apertura: lingue/rarità da API + catalogo locale (spazio UI per +1–2 voci)."""
         try:
             game_id = int(self.entry_game_id.get())
-        except:
-            game_id = 15
+        except Exception:
+            game_id = self.game_id
+
+        lang_list = []
+        rarity_from_api = []
         try:
             url = f"https://api.cardtrader.com/api/v2/categories?game_id={game_id}"
             headers = {"Authorization": f"Bearer {os.getenv('CARDTRADER_API_KEY')}"}
             resp = httpx.get(url, headers=headers, timeout=10.0)
             resp.raise_for_status()
             cats = resp.json()
-            
-            lang_list = []
+
             for c in cats:
-                if 'Single Card' in c.get('name', '') or c.get('id') == 192:
-                    for p in c.get('properties', []):
-                        if 'language' in p.get('name', '').lower():
-                            lang_list = p.get('possible_values', [])
-                            break
-                    if lang_list:
-                        break
-            
-            if not lang_list:
-                lang_list = ['en', 'jp'] # Fallback
-                
-            self.after(0, self._render_languages, lang_list)
+                if "Single Card" in c.get("name", "") or c.get("id") == 192:
+                    for p in c.get("properties", []):
+                        pname = (p.get("name") or "").lower()
+                        vals = p.get("possible_values") or []
+                        if "language" in pname and vals:
+                            lang_list = list(vals)
+                        if "rarity" in pname and vals:
+                            rarity_from_api = list(vals)
         except Exception as e:
-            self.after(0, self.log, f"Errore fetch lingue: {e}", "error")
+            self.after(0, self.log, f"Errore fetch filtri API: {e}", "error")
+
+        if not lang_list:
+            settings = db_manager.get_crawler_settings()
+            lang_list = settings.get("available_languages") or ["en", "jp", "it"]
+
+        rarity_local = db_manager.get_known_rarities(game_id)
+        fallback_rarities = [
+            "Common", "Uncommon", "Rare", "Super Rare", "Secret Rare",
+            "Alternate Art", "Promo", "Leader", "Special", "DON!!",
+        ]
+        rarity_list = []
+        seen = set()
+        for r in list(rarity_from_api) + list(rarity_local) + fallback_rarities:
+            key = str(r).strip()
+            if not key or key.lower() in seen:
+                continue
+            seen.add(key.lower())
+            rarity_list.append(key)
+
+        self.after(0, self._render_languages, lang_list)
+        self.after(0, self._render_rarities, rarity_list)
+        self.after(
+            0,
+            self.log,
+            f"Filtri dinamici: {len(lang_list)} lingue, {len(rarity_list)} rarità.",
+            "info",
+        )
+
+    def _render_filter_checkboxes(self, parent, values, saved, var_dict_attr, spare_slots=2):
+        """Checkbox dinamiche + slot vuoti predisposti per nuove voci API."""
+        for widget in parent.winfo_children():
+            widget.destroy()
+        var_dict = {}
+        setattr(self, var_dict_attr, var_dict)
+        for val in values:
+            default_on = (val in saved) if saved else True
+            var = tk.BooleanVar(value=default_on)
+            var_dict[val] = var
+            short = val if len(val) <= 8 else (val[:6] + "…")
+            ttk.Checkbutton(parent, text=short, variable=var).pack(side=tk.LEFT, padx=2)
+        # Predisposizione grafica per 1–2 opzioni future
+        for _ in range(spare_slots):
+            ttk.Label(parent, text="·", foreground="#585B70").pack(side=tk.LEFT, padx=4)
 
     def _render_languages(self, lang_list):
-        # Pulisci i frame
-        for widget in self.search_lang_frame.winfo_children():
-            widget.destroy()
-            
-        self.search_lang_vars = {}
-        
-        # Rigenera Ricerca
-        saved_langs = self.config_data.get("langs", ['en', 'jp'])
-        for lang in lang_list:
-            var = tk.BooleanVar(value=(lang in saved_langs))
-            self.search_lang_vars[lang] = var
-            ttk.Checkbutton(self.search_lang_frame, text=lang.upper(), variable=var).pack(side=tk.LEFT, padx=3)
+        if not hasattr(self, "search_lang_frame"):
+            return
+        saved = self.config_data.get("langs", list(lang_list))
+        self._render_filter_checkboxes(
+            self.search_lang_frame, lang_list, saved, "search_lang_vars", spare_slots=2
+        )
+
+    def _render_rarities(self, rarity_list):
+        if not hasattr(self, "search_rarity_frame"):
+            return
+        saved = self.config_data.get("rarities", list(rarity_list))
+        self._render_filter_checkboxes(
+            self.search_rarity_frame, rarity_list, saved, "search_rarity_vars", spare_slots=2
+        )
 
     # ==========================================
     # LOGICA CATALOGO
@@ -789,13 +836,10 @@ class MasterDashboard(tk.Tk):
 
         r2 = ttk.Frame(param_frame); r2.pack(fill=tk.X, pady=2)
         ttk.Label(r2, text="Rarità:").pack(side=tk.LEFT, padx=2)
+        self.search_rarity_frame = ttk.Frame(r2)
+        self.search_rarity_frame.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self.search_rarity_vars = {}
-        rarities_list = ['Common', 'Uncommon', 'Rare', 'Super Rare', 'Secret Rare', 'Alternate Art', 'Promo', 'Leader', 'Special', 'DON!!']
-        saved_rarities = self.config_data.get("rarities", rarities_list)
-        for r in rarities_list:
-            var = tk.BooleanVar(value=(r in saved_rarities))
-            self.search_rarity_vars[r] = var
-            ttk.Checkbutton(r2, text=r[:3], variable=var).pack(side=tk.LEFT, padx=2)
+        ttk.Label(self.search_rarity_frame, text="Caricamento...").pack(side=tk.LEFT, padx=3)
 
         r3 = ttk.Frame(param_frame); r3.pack(fill=tk.X, pady=2)
         ttk.Label(r3, text="Sped T1 (<20€):").pack(side=tk.LEFT, padx=2)

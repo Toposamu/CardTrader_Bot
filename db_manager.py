@@ -766,6 +766,26 @@ def get_hidden_expansion_ids(game_id: int) -> set[int]:
         return set()
 
 
+def get_known_rarities(game_id: int) -> list[str]:
+    """Rarità distinte già presenti nel catalogo locale (per filtri dinamici)."""
+    try:
+        _ensure_schema()
+        conn = _get_conn()
+        rows = conn.execute(
+            """
+            SELECT DISTINCT rarity FROM cards
+            WHERE game_id=? AND rarity IS NOT NULL AND TRIM(rarity) != ''
+            ORDER BY rarity COLLATE NOCASE
+            """,
+            (game_id,),
+        ).fetchall()
+        increment_quota(reads=len(rows) if rows else 1)
+        return [str(r["rarity"]) for r in rows]
+    except Exception as e:
+        print(f"[LocalDB] Errore get_known_rarities: {e}")
+        return []
+
+
 def is_alert_new(blueprint_id: int, language: str, p1: float) -> bool:
     try:
         _ensure_schema()

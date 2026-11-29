@@ -206,23 +206,56 @@ def _extract_rarity(props: dict, bp_info: dict = None) -> str:
 
 def resolve_card_image_url(blueprint_or_deal) -> str:
     """
-    Ricava l'URL immagine carta dai dati blueprint/deal già noti (niente endpoint dedicato,
-    niente salvataggio su disco). Pattern storico: image.url relativo → cardtrader.com.
+    Costruisce l'URL pubblico CardTrader dal path blueprint (contiene l'id CT),
+    come nel codice storico — NON usare il campo API grezzo `image_url`
+    (preview su host senza www).
+
+    Storico: image.url relativo → https://www.cardtrader.com{path}
+    Preferenza UI: image.show.url (thumbnail) se presente.
     """
-    if not blueprint_or_deal:
+    if not blueprint_or_deal or not isinstance(blueprint_or_deal, dict):
         return ""
-    if isinstance(blueprint_or_deal, dict):
-        for key in ("image_url", "img_url"):
-            existing = blueprint_or_deal.get(key) or ""
-            if existing:
-                if existing.startswith("http"):
-                    return existing
-                return f"https://www.cardtrader.com{existing}"
-        img = blueprint_or_deal.get("image") or {}
-        if isinstance(img, dict):
-            path = img.get("url") or ""
-            if path:
-                return path if path.startswith("http") else f"https://www.cardtrader.com{path}"
+
+    def _to_www(path: str) -> str:
+        path = (path or "").strip()
+        if not path:
+            return ""
+        if path.startswith("http://") or path.startswith("https://"):
+            return (
+                path.replace("https://cardtrader.com/", "https://www.cardtrader.com/")
+                .replace("http://cardtrader.com/", "https://www.cardtrader.com/")
+                .replace("http://www.cardtrader.com/", "https://www.cardtrader.com/")
+            )
+        if not path.startswith("/"):
+            path = "/" + path
+        return f"https://www.cardtrader.com{path}"
+
+    # 1) Metodo storico: nested image (path /uploads/blueprints/image/{ct_id}/...)
+    img = blueprint_or_deal.get("image")
+    if isinstance(img, dict):
+        show = img.get("show") if isinstance(img.get("show"), dict) else {}
+        for path in (show.get("url"), img.get("url")):
+            abs_url = _to_www(path or "")
+            if abs_url:
+                return abs_url
+
+    # 2) Deal/DB già con path relativo (stesso schema CT id nel path)
+    for key in ("image_url", "img_url"):
+        existing = blueprint_or_deal.get(key) or ""
+        if not existing:
+            continue
+        url = _to_www(existing)
+        # Se era il preview API top-level, promuovi a show_ (stesso id CT)
+        if "/preview_" in url:
+            url = url.replace("/preview_", "/show_")
+        if url:
+            return url
+
+    # 3) Fallback: costruisci da id CT + slug
+    bp_id = blueprint_or_deal.get("id") or blueprint_or_deal.get("blueprint_id")
+    slug = blueprint_or_deal.get("slug") or blueprint_or_deal.get("meta_name")
+    if bp_id and slug:
+        return f"https://www.cardtrader.com/uploads/blueprints/image/{bp_id}/show_{slug}.jpg"
     return ""
 
 
@@ -386,6 +419,9 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
             )
             
             img_url = resolve_card_image_url(bp_info)
+            cm_ids = bp_info.get("card_market_ids") or []
+            if not isinstance(cm_ids, list):
+                cm_ids = [cm_ids] if cm_ids else []
             
             # Final threshold check
             if (price1 >= min_price and price2 <= max_price and 
@@ -405,6 +441,7 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
                     "card_name": card_name,
                     "card_number": card_number,
                     "image_url": img_url,
+                    "card_market_ids": [str(x) for x in cm_ids if x is not None and str(x).strip()],
                     "language": lang,
                     "price1": round(price1, 2),
                     "price2": round(price2, 2),

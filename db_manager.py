@@ -780,6 +780,48 @@ def get_hidden_expansion_ids(game_id: int) -> set[int]:
         return set()
 
 
+def get_cardmarket_ids(blueprint_id: int) -> list[str]:
+    """ID CardMarket salvati in locale per un blueprint (lista, può essere vuota)."""
+    try:
+        _ensure_schema()
+        conn = _get_conn()
+        row = conn.execute(
+            """
+            SELECT cardmarket_id FROM cards
+            WHERE blueprint_id=? AND cardmarket_id IS NOT NULL AND TRIM(cardmarket_id) != ''
+            LIMIT 1
+            """,
+            (int(blueprint_id),),
+        ).fetchone()
+        increment_quota(reads=1)
+        if not row or not row[0]:
+            return []
+        return [p.strip() for p in str(row[0]).split(",") if p.strip()]
+    except Exception as e:
+        print(f"[LocalDB] Errore get_cardmarket_ids({blueprint_id}): {e}")
+        return []
+
+
+def get_local_image_url(blueprint_id: int) -> str:
+    """Path/URL immagine salvato in SQLite (spesso relativo con id CT nel path)."""
+    try:
+        _ensure_schema()
+        conn = _get_conn()
+        row = conn.execute(
+            """
+            SELECT image_url FROM cards
+            WHERE blueprint_id=? AND image_url IS NOT NULL AND TRIM(image_url) != ''
+            LIMIT 1
+            """,
+            (int(blueprint_id),),
+        ).fetchone()
+        increment_quota(reads=1)
+        return (row[0] if row else "") or ""
+    except Exception as e:
+        print(f"[LocalDB] Errore get_local_image_url({blueprint_id}): {e}")
+        return ""
+
+
 def get_known_rarities(game_id: int) -> list[str]:
     """Rarità distinte già presenti nel catalogo locale (per filtri dinamici)."""
     try:

@@ -32,10 +32,116 @@ COLORS = {
     "error": "#EF5350", "wait": "#AB47BC", "system": "#B0BEC5",
 }
 
-class MasterDashboard(tk.Tk):
+# Giochi supportati / predisposti (UI unica al lancio)
+SUPPORTED_GAMES = [
+    {
+        "id": 15,
+        "name": "One Piece",
+        "enabled": True,
+        "blurb": "TCG attivo — catalogo, ricerca sniper, crawler",
+    },
+    {
+        "id": None,
+        "name": "Pokémon",
+        "enabled": False,
+        "blurb": "Predisposto — in arrivo",
+    },
+    {
+        "id": None,
+        "name": "Magic: The Gathering",
+        "enabled": False,
+        "blurb": "Predisposto — in arrivo",
+    },
+]
+
+
+class GameLauncher(tk.Tk):
+    """Schermata iniziale: scelta gioco → apre l'unica UI (MasterDashboard)."""
+
     def __init__(self):
         super().__init__()
-        self.title("CardTrader Sniper — Master Dashboard")
+        self.title("CardTrader Sniper — Scegli gioco")
+        self.geometry("720x480")
+        self.minsize(560, 400)
+        self.configure(bg="#1E1E2E")
+        self._setup_styles()
+        self._build()
+
+    def _setup_styles(self):
+        style = ttk.Style(self)
+        style.theme_use("clam")
+        style.configure(".", background="#1E1E2E", foreground="#CDD6F4", font=("Segoe UI", 10))
+        style.configure("Hero.TLabel", font=("Segoe UI", 20, "bold"), foreground="#F9E2AF", background="#1E1E2E")
+        style.configure("Sub.TLabel", font=("Segoe UI", 10), foreground="#BAC2DE", background="#1E1E2E")
+        style.configure("Game.TButton", font=("Segoe UI", 12, "bold"), padding=14)
+        style.configure("Accent.TButton", background="#89B4FA", foreground="#1E1E2E", font=("Segoe UI", 12, "bold"), padding=14)
+        style.map("Accent.TButton", background=[("active", "#74C7EC")])
+        style.configure("Muted.TButton", background="#313244", foreground="#6C7086", font=("Segoe UI", 12, "bold"), padding=14)
+
+    def _build(self):
+        ttk.Label(self, text="CardTrader Sniper", style="Hero.TLabel").pack(pady=(36, 8))
+        ttk.Label(
+            self,
+            text="Scegli il gioco. Solo avvio manuale — i dati restano in locale (USB).",
+            style="Sub.TLabel",
+        ).pack(pady=(0, 28))
+
+        box = tk.Frame(self, bg="#1E1E2E")
+        box.pack(fill=tk.BOTH, expand=True, padx=48)
+
+        for game in SUPPORTED_GAMES:
+            row = tk.Frame(box, bg="#181825", padx=16, pady=12)
+            row.pack(fill=tk.X, pady=8)
+            left = tk.Frame(row, bg="#181825")
+            left.pack(side=tk.LEFT, fill=tk.X, expand=True)
+            tk.Label(
+                left,
+                text=game["name"],
+                bg="#181825",
+                fg="#CDD6F4" if game["enabled"] else "#6C7086",
+                font=("Segoe UI", 14, "bold"),
+            ).pack(anchor=tk.W)
+            tk.Label(
+                left,
+                text=game["blurb"],
+                bg="#181825",
+                fg="#BAC2DE" if game["enabled"] else "#585B70",
+                font=("Segoe UI", 9),
+            ).pack(anchor=tk.W, pady=(4, 0))
+
+            if game["enabled"]:
+                ttk.Button(
+                    row,
+                    text="Apri",
+                    style="Accent.TButton",
+                    command=lambda g=game: self._open_game(g),
+                ).pack(side=tk.RIGHT, padx=4)
+            else:
+                ttk.Button(row, text="Presto", style="Muted.TButton", state=tk.DISABLED).pack(
+                    side=tk.RIGHT, padx=4
+                )
+
+        ttk.Label(
+            self,
+            text="UI unificata: Dashboard · Catalogo · Ricerca  ·  (admin_console / test_console deprecati)",
+            style="Sub.TLabel",
+        ).pack(side=tk.BOTTOM, pady=16)
+
+    def _open_game(self, game: dict):
+        game_id = game.get("id")
+        if not game.get("enabled") or game_id is None:
+            return
+        self.destroy()
+        app = MasterDashboard(game_id=int(game_id), game_name=game["name"])
+        app.mainloop()
+
+
+class MasterDashboard(tk.Tk):
+    def __init__(self, game_id: int = 15, game_name: str = "One Piece"):
+        super().__init__()
+        self.game_id = int(game_id)
+        self.game_name = game_name
+        self.title(f"CardTrader Sniper — {self.game_name}")
         self.geometry("1400x900")
         self.minsize(1100, 700)
         self.configure(bg="#1E1E2E")
@@ -50,7 +156,7 @@ class MasterDashboard(tk.Tk):
         # Inizializza sulla prima sezione
         self.show_section("dashboard")
         
-        self.log("Master Dashboard inizializzata.", "system")
+        self.log(f"Master Dashboard — {self.game_name} (game_id={self.game_id}).", "system")
 
     def _setup_styles(self):
         style = ttk.Style(self)
@@ -93,7 +199,20 @@ class MasterDashboard(tk.Tk):
         
         # Logo/Titolo Sidebar
         tk.Label(self.sidebar, text="CT SNIPER", font=("Segoe UI", 18, "bold"), 
-                 bg="#181825", fg="#89B4FA", pady=20).pack(fill=tk.X)
+                 bg="#181825", fg="#89B4FA", pady=12).pack(fill=tk.X)
+        tk.Label(
+            self.sidebar,
+            text=self.game_name,
+            font=("Segoe UI", 10),
+            bg="#181825",
+            fg="#A6E3A1",
+        ).pack(fill=tk.X, pady=(0, 8))
+        ttk.Button(
+            self.sidebar,
+            text="← Cambia gioco",
+            style="Menu.TButton",
+            command=self._back_to_game_select,
+        ).pack(fill=tk.X, pady=(0, 10), padx=10)
                  
         # Bottoni Navigazione
         self.btn_nav_dash = ttk.Button(self.sidebar, text="🏠 Dashboard", style="Menu.TButton", 
@@ -325,9 +444,11 @@ class MasterDashboard(tk.Tk):
         
         row_cat = ttk.Frame(f_actions)
         row_cat.pack(fill=tk.X)
-        ttk.Label(row_cat, text="ID Gioco:").pack(side=tk.LEFT, padx=5)
+        ttk.Label(row_cat, text=f"Gioco: {self.game_name} (id {self.game_id})").pack(side=tk.LEFT, padx=5)
+        # Compat: molti handler leggono ancora entry_game_id
         self.entry_game_id = ttk.Entry(row_cat, width=5)
-        self.entry_game_id.insert(0, "15")
+        self.entry_game_id.insert(0, str(self.game_id))
+        self.entry_game_id.configure(state="readonly")
         self.entry_game_id.pack(side=tk.LEFT, padx=3)
         self.btn_check_expansions = ttk.Button(row_cat, text="Aggiorna Database Catalogo (Nuove Espansioni)", command=self.check_expansions)
         self.btn_check_expansions.pack(side=tk.LEFT, padx=10)
@@ -899,7 +1020,15 @@ class MasterDashboard(tk.Tk):
         else:
             self.lbl_image.config(image='', text=text)
 
+    def _back_to_game_select(self):
+        self.destroy()
+        GameLauncher().mainloop()
+
+
+def main():
+    """Entrypoint unico: scelta gioco → Master Dashboard."""
+    GameLauncher().mainloop()
+
 
 if __name__ == "__main__":
-    app = MasterDashboard()
-    app.mainloop()
+    main()

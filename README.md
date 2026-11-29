@@ -29,13 +29,11 @@ Opzionale: `config.json` (creato dalle UI) per preferenze locali di ricerca.
 3. Serve **Python 3.12+** nel PATH.
 4. Doppio clic su **`run.bat`**.
 
-Lo script crea `.venv`, installa `requirements.txt` e avvia **`master_dashboard.py`**.
+Lo script crea `.venv`, installa `requirements.txt` e avvia **`master_dashboard.py`** (UI unica: scelta gioco → Dashboard / Catalogo / Ricerca).
 
-## Altri entrypoint (opzionali, da sorgente)
+Al lancio scegli il gioco (**One Piece** attivo; Pokémon e Magic predisposti). `admin_console.py` / `test_console.py` sono alias deprecati verso la stessa UI.
 
 ```bat
-.venv\Scripts\python.exe admin_console.py
-.venv\Scripts\python.exe test_console.py
 .venv\Scripts\python.exe crawler_service.py --once
 ```
 

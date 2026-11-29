@@ -3,7 +3,7 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# Virtual environment
+# Virtual environment (never commit — tracked .venv caused Pillow Core/package mismatch on checkout)
 .venv/
 venv/
 ENV/

@@ -21,7 +21,7 @@ Lo script:
 1. crea `.venv` se manca
 2. installa `requirements.txt` + `pyinstaller`
 3. esegue `CardTrader_Sniper.spec` in modalità **onedir**
-4. copia `expansions_op.json`, `.env.example` e crea `credentials\` vuota in `dist\CardTrader_Sniper\`
+4. copia `expansions_op.json`, `.env.example` e crea `data\` vuota in `dist\CardTrader_Sniper\`
 
 Output:
 
@@ -31,17 +31,16 @@ dist\CardTrader_Sniper\
   _internal\              ← dipendenze PyInstaller (non separare)
   .env.example
   expansions_op.json
-  credentials\            ← metti qui firebase_key.json
+  data\                   ← qui nasce cardtrader.db al primo avvio
 ```
 
 ## Uso della cartella dist
 
 1. Copia l’intera cartella `CardTrader_Sniper` dove vuoi (USB, Desktop, …).
 2. Crea `.env` (da `.env.example`) con `CARDTRADER_API_KEY`.
-3. Metti la service account in `credentials\firebase_key.json` (oppure usa `FIREBASE_KEY_PATH` / `FIREBASE_CREDENTIALS_JSON` nel `.env`).
-4. Doppio clic su `CardTrader_Sniper.exe`.
+3. Doppio clic su `CardTrader_Sniper.exe`.
 
-L’exe carica `.env` e le credenziali **dalla cartella accanto all’exe**, non da percorsi hardcoded nel PC di build.
+L’exe carica `.env` e scrive il database **nella cartella accanto all’exe** (`data\cardtrader.db`), non su percorsi del PC di build.
 
 ## Fallback senza EXE
 
@@ -49,7 +48,7 @@ Se non hai ancora buildato l’exe, usa `run.bat` nella root del progetto (richi
 
 ## Perché onedir (non onefile)
 
-Modalità **one-folder** (`COLLECT`): più affidabile con Firebase, certificati SSL (`certifi`) e gRPC rispetto al single-file estratto in temp.
+Modalità **one-folder** (`COLLECT`): più affidabile con certificati SSL (`certifi`) e risorse Tk rispetto al single-file estratto in temp.
 
 ## CI
 

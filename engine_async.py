@@ -1,22 +1,22 @@
 """
 engine_async.py
 Motore di ricerca asincrono (bulk) tramite API CardTrader per individuare affari
-e salvarli in Firestore in tempo reale.
+e salvarli nella cache prezzi locale (SQLite).
 """
 
 import os
 import time
 import asyncio
+from datetime import datetime, timezone
 import httpx
 from dotenv import load_dotenv
-from firebase_admin import firestore
 from runtime_paths import ensure_app_workdir, env_file_path
 
 # .env accanto all'exe / root progetto (prima di db_manager se non già caricato dall'entrypoint)
 ensure_app_workdir()
 load_dotenv(env_file_path())
 
-import db_manager  # Modulo Firestore creato precedentemente
+import db_manager  # Persistenza locale SQLite (USB)
 
 API_KEY = os.getenv("CARDTRADER_API_KEY")
 if not API_KEY:
@@ -289,7 +289,7 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
                     "diff_abs": round(diff_abs, 2),
                     "diff_pct": round(diff_pct, 2),
                     "url": f"https://www.cardtrader.com/cards/{blueprint_id_str}?product_id={product_id}",
-                    "timestamp": firestore.SERVER_TIMESTAMP
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
                 })
             elif price1 >= min_price:
                 # Optional: log why it failed (too small gap, etc)

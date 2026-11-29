@@ -71,7 +71,7 @@ echo.
 echo Copia file di supporto nella cartella dist ...
 if exist "expansions_op.json" copy /Y "expansions_op.json" "%DIST_DIR%\expansions_op.json" >nul
 if exist ".env.example" copy /Y ".env.example" "%DIST_DIR%\.env.example" >nul
-if not exist "%DIST_DIR%\credentials" mkdir "%DIST_DIR%\credentials"
+if not exist "%DIST_DIR%\data" mkdir "%DIST_DIR%\data"
 
 echo.
 echo ========================================
@@ -83,8 +83,8 @@ echo   %DIST_DIR%
 echo.
 echo Prima dell'uso:
 echo   1. Copia .env.example come .env e compila CARDTRADER_API_KEY
-echo   2. Metti firebase_key.json in credentials\
-echo   3. Doppio clic su CardTrader_Sniper.exe
+echo   2. Doppio clic su CardTrader_Sniper.exe
+echo   (i dati locali finiscono in data\cardtrader.db)
 echo.
 echo Fallback senza EXE: run.bat (richiede Python installato).
 echo.

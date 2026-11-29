@@ -2,7 +2,7 @@
 Percorsi runtime per avvio da sorgente e da eseguibile PyInstaller (onedir).
 
 - Cartella app = directory dell'exe (frozen) oppure root del progetto (sorgente).
-- .env, credentials/, config.json e JSON espansioni vanno accanto all'exe / nella root.
+- .env, data/, config.json e JSON espansioni vanno accanto all'exe / nella root.
 """
 
 from __future__ import annotations
@@ -39,5 +39,16 @@ def env_file_path() -> str:
     return os.path.join(get_app_dir(), ".env")
 
 
-def firebase_credentials_path() -> str:
-    return os.path.join(get_app_dir(), "credentials", "firebase_key.json")
+def data_dir() -> str:
+    """Cartella dati locali USB-portabile (SQLite, ecc.)."""
+    return os.path.join(get_app_dir(), "data")
+
+
+def ensure_data_dir() -> str:
+    path = data_dir()
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def sqlite_db_path() -> str:
+    return os.path.join(data_dir(), "cardtrader.db")

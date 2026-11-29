@@ -258,7 +258,7 @@ class CardTraderTestConsole(tk.Tk):
         threading.Thread(target=self._run_startup_sync, daemon=True).start()
 
     def _run_startup_sync(self):
-        # Recupera ID già sincronizzati su Firestore per evitare lavoro inutile
+        # Recupera ID già sincronizzati nel DB locale per evitare lavoro inutile
         synced_ids = db_manager.get_synced_expansion_ids(15)
         
         # check_new_expansions returns (all, new)
@@ -309,7 +309,7 @@ class CardTraderTestConsole(tk.Tk):
             self.excluded_expansions.add(item_id_int)
             is_hidden = True
             
-        # Sincronizza con Firestore per il Crawler
+        # Sincronizza visibilità nel DB locale per il Crawler
         threading.Thread(target=db_manager.set_expansion_visibility, args=(15, item_id_int, is_hidden), daemon=True).start()
         
         self.save_config()
@@ -320,15 +320,15 @@ class CardTraderTestConsole(tk.Tk):
     def sync_db_cards(self):
         if self.is_running: return
         
-        # Non serve più selezionare nulla. Sincronizziamo tutto ciò che manca su Firebase.
+        # Non serve più selezionare nulla. Sincronizziamo tutto ciò che manca nel DB locale.
         self.is_running = True
-        self.btn_sync_db.config(state=tk.DISABLED, text="Fase 1: Verifica differenze con Firebase...")
+        self.btn_sync_db.config(state=tk.DISABLED, text="Fase 1: Verifica differenze col DB locale...")
         
         threading.Thread(target=self._run_full_sync_thread, daemon=True).start()
 
     def _run_full_sync_thread(self):
         try:
-            # 1. Recupera cosa c'è su Firestore
+            # 1. Recupera cosa c'è nel DB locale
             synced_ids = db_manager.get_synced_expansion_ids(15)
             
             # 2. Controlla cosa manca rispetto all'API

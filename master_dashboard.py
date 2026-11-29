@@ -13,7 +13,7 @@ from datetime import datetime
 from io import BytesIO
 from PIL import Image, ImageTk
 
-# Bootstrap portatile: cwd + .env PRIMA di Firebase / API (db_manager init eager)
+# Bootstrap portatile: cwd + .env PRIMA di LocalDB / API (db_manager init eager)
 from runtime_paths import ensure_app_workdir, env_file_path
 
 ensure_app_workdir()
@@ -209,8 +209,8 @@ class MasterDashboard(tk.Tk):
         self.lbl_live_status = ttk.Label(row_info, text="⏸ In attesa...", style="Small.TLabel")
         self.lbl_live_status.pack(side=tk.RIGHT, padx=5)
 
-        # ----- Quota Firebase -----
-        f_quota = ttk.LabelFrame(scroll_frame, text="Utilizzo Quota Firebase", padding=15)
+        # ----- Quota operazioni locali -----
+        f_quota = ttk.LabelFrame(scroll_frame, text="Utilizzo Quota Locale", padding=15)
         f_quota.pack(fill=tk.X, pady=10)
 
         row_q = ttk.Frame(f_quota)
@@ -266,8 +266,8 @@ class MasterDashboard(tk.Tk):
 
     def _run_force_remote_thread(self):
         try:
-            db_manager.db.collection("system").document("crawler_settings").update({"force_run_trigger": True})
-            self.after(0, self.log, "🚀 Comando inviato! Il crawler remoto si attiverà a breve.", "deal")
+            db_manager.set_force_run(True)
+            self.after(0, self.log, "🚀 Comando inviato! Il crawler si attiverà a breve.", "deal")
         except Exception as e:
             self.after(0, self.log, f"❌ Errore invio comando: {e}", "error")
 
@@ -309,7 +309,7 @@ class MasterDashboard(tk.Tk):
         self._last_live_msg = ""
         try:
             db_manager.status_ref.on_snapshot(on_status_change)
-            self.log("Listener Firebase Real-Time attivato.", "info")
+            self.log("Listener stato locale attivato.", "info")
         except Exception as e:
             self.log(f"Errore listener: {e}", "error")
 

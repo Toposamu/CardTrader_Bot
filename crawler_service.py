@@ -13,7 +13,7 @@ trigger_event = asyncio.Event()
 main_loop = None
 
 def setup_listeners():
-    """Configura i listener Firestore per reagire istantaneamente ai cambiamenti."""
+    """Configura i listener locali (poll SQLite) per reagire ai cambiamenti settings/status."""
     def on_settings_change(doc_snapshot, changes, read_time):
         global current_settings
         if not doc_snapshot: return
@@ -23,21 +23,20 @@ def setup_listeners():
         
         # Se è stato attivato il trigger manuale, sveglia il loop
         if new_settings.get("force_run_trigger"):
-            print("[Real-Time] ⚡ Trigger manuale rilevato!")
+            print("[LocalDB] ⚡ Trigger manuale rilevato!")
             if main_loop:
                 main_loop.call_soon_threadsafe(trigger_event.set)
 
     def on_status_change(doc_snapshot, changes, read_time):
         if not doc_snapshot: return
         status = doc_snapshot[0].to_dict().get("is_running", False)
-        print(f"[Real-Time] Stato server cambiato: {'ON' if status else 'OFF'}")
+        print(f"[LocalDB] Stato server cambiato: {'ON' if status else 'OFF'}")
         if status and main_loop:
             main_loop.call_soon_threadsafe(trigger_event.set)
 
-    # Avvio dei listener in background (thread separati gestiti dall'SDK)
     db_manager.settings_ref.on_snapshot(on_settings_change)
     db_manager.server_status_ref.on_snapshot(on_status_change)
-    print("[Real-Time] Listeners Firestore attivati. Zero polling attivo.")
+    print("[LocalDB] Listeners locali attivati (poll 1s).")
 
 async def crawler_loop():
     """
@@ -235,7 +234,7 @@ if __name__ == "__main__":
             # Forza l'accensione temporanea per questo ciclo se vogliamo che ignori lo switch off
             # Oppure rispettiamo lo switch:
             if not db_manager.get_server_status():
-                print("[Crawler] Il server è impostato su OFF in Firestore. Esco.")
+                print("[Crawler] Il server è impostato su OFF nel DB locale. Esco.")
                 return
             
             await run_full_maintenance_cycle(settings, force_full_sync=False)

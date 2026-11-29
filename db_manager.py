@@ -10,11 +10,12 @@ import datetime
 from datetime import timezone, timedelta
 import threading
 
+from runtime_paths import firebase_credentials_path
+
 # ---------------------------------------------------------------------------
-# Percorso credenziali – supporto variabile d'ambiente per GitHub Actions
+# Percorso credenziali – accanto all'exe / root progetto; override via env
 # ---------------------------------------------------------------------------
-_BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-_DEFAULT_CRED_PATH = os.path.join(_BASE_DIR, "credentials", "firebase_key.json")
+_DEFAULT_CRED_PATH = firebase_credentials_path()
 _CRED_PATH = os.getenv("FIREBASE_KEY_PATH", _DEFAULT_CRED_PATH)
 
 # ---------------------------------------------------------------------------

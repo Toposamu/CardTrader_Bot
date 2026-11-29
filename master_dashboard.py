@@ -13,6 +13,14 @@ from datetime import datetime
 from io import BytesIO
 from PIL import Image, ImageTk
 
+# Bootstrap portatile: cwd + .env PRIMA di Firebase / API (db_manager init eager)
+from runtime_paths import ensure_app_workdir, env_file_path
+
+ensure_app_workdir()
+from dotenv import load_dotenv
+
+load_dotenv(env_file_path())
+
 # Import moduli bot
 import db_manager
 from engine_async import run_scan_for_expansion, fetch_expansion_products, analyze_products, fetch_blueprints_for_expansion

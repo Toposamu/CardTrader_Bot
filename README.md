@@ -29,11 +29,11 @@ Opzionale: `config.json` (creato dalle UI) per preferenze locali di ricerca.
 3. Serve **Python 3.12+** nel PATH.
 4. Doppio clic su **`run.bat`**.
 
-Lo script crea `.venv`, installa `requirements.txt` e avvia **`master_dashboard.py`** (UI unica: scelta gioco → Dashboard / Catalogo / Ricerca).
+Lo script crea `.venv`, installa `requirements.txt` e avvia **`master_dashboard.py`** (UI unica: click sul logo gioco → Catalogo / Ricerca).
 
-Al lancio scegli il gioco (**One Piece** attivo; Pokémon e Magic predisposti). `admin_console.py` / `test_console.py` sono alias deprecati verso la stessa UI.
+Al lancio clicca il logo (**One Piece TCG** attivo; Pokémon e Magic predisposti). `admin_console.py` / `test_console.py` sono alias deprecati verso la stessa UI.
 
-Flusso: apri l’app → imposta i filtri in **Ricerca** → avvia ricerca manuale → vedi i risultati. Niente crawler né job in background.
+Flusso: apri l’app → **Catalogo** (aggiorna database) → **Ricerca** con filtri → risultati live. «Vedi su MKM» apre CardMarket con l’ID locale (click utente). Niente crawler né scrape MKM.
 
 ## Note
 

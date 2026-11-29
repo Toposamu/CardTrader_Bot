@@ -61,7 +61,6 @@ if not exist "%VENV_PY%" (
     set "NEED_VENV=1"
 ) else (
     REM Ricrea se il .venv non corrisponde al Python scelto
-    REM (call + niente f-string/apici: for /f di cmd e' fragile con path quotati)
     for /f "delims=" %%V in ('call "%VENV_PY%" -c "import sys; print(str(sys.version_info[0])+chr(46)+str(sys.version_info[1]))" 2^>nul') do set "VENV_VER=%%V"
     for /f "delims=" %%H in ('%PY_CMD% -c "import sys; print(str(sys.version_info[0])+chr(46)+str(sys.version_info[1]))" 2^>nul') do set "HOST_VER=%%H"
     if not defined VENV_VER set "NEED_VENV=1"
@@ -71,7 +70,7 @@ if not exist "%VENV_PY%" (
         set "NEED_VENV=1"
     )
 
-    REM Ricrea se pip e' rotto (es. ImportError get_runnable_pip su Python 3.14)
+    REM Ricrea se pip e' rotto
     if "!NEED_VENV!"=="0" (
         "%VENV_PY%" -m pip --version >nul 2>&1
         if errorlevel 1 (
@@ -80,11 +79,11 @@ if not exist "%VENV_PY%" (
         )
     )
 
-    REM Ricrea se Pillow e' inconsistente (Core vs package, es. 13.0.0 vs 12.2.0)
+    REM SEMPRE: se PIL non importa ^(mismatch Core/package^) → nuke .venv
     if "!NEED_VENV!"=="0" (
         "%VENV_PY%" -c "from PIL import Image" >nul 2>&1
         if errorlevel 1 (
-            echo Pillow nel .venv non importa ^(mismatch Core/package^) — ricreo.
+            echo Pillow nel .venv non importa ^(mismatch Core/package^) — elimino e ricreo .venv.
             set "NEED_VENV=1"
         )
     )
@@ -130,8 +129,6 @@ if "!NEED_VENV!"=="1" (
 
 echo.
 echo Installazione dipendenze (requirements.txt) ...
-REM Evitato di proposito: "%VENV_PY%" -m pip install --upgrade pip
-REM Su alcuni build Python 3.14 provoca ImportError: get_runnable_pip
 "%VENV_PY%" -m pip install -r requirements.txt
 if errorlevel 1 (
     echo [ERRORE] Installazione dipendenze fallita.
@@ -140,11 +137,44 @@ if errorlevel 1 (
     exit /b 1
 )
 
-REM Forza Pillow pulito se restano file misti (Core 13 + package 12, ecc.)
-"%VENV_PY%" -c "from PIL import Image" >nul 2>&1
+REM Sempre: force-reinstall SOLO Pillow==13.0.0 (evita Core 13 + package 12)
+echo.
+echo Force-reinstall Pillow==13.0.0 ...
+"%VENV_PY%" -m pip uninstall -y Pillow pillow 2>nul
+if exist ".venv\Lib\site-packages\PIL" rmdir /s /q ".venv\Lib\site-packages\PIL" 2>nul
+for /d %%D in (".venv\Lib\site-packages\pillow-*.dist-info") do rmdir /s /q "%%D" 2>nul
+for /d %%D in (".venv\Lib\site-packages\Pillow-*.dist-info") do rmdir /s /q "%%D" 2>nul
+"%VENV_PY%" -m pip install --force-reinstall --no-cache-dir "Pillow==13.0.0"
+if errorlevel 1 (
+    echo [ERRORE] Reinstall Pillow fallita.
+    pause
+    exit /b 1
+)
+
+REM Pre-launch: se PIL ancora fallisce → nuke completo e riprova una volta
+"%VENV_PY%" -c "from PIL import Image; assert Image.__version__=='13.0.0'" >nul 2>&1
 if errorlevel 1 (
     echo.
-    echo Pillow inconsistente dopo install — forzo reinstall pulito ...
+    echo [AVVISO] Pillow ancora rotto prima del launch — nuke .venv e rebuild completo ...
+    rmdir /s /q ".venv" 2>nul
+    if exist ".venv" (
+        echo [ERRORE] Impossibile eliminare .venv. Chiudi Python/l'app e riprova.
+        pause
+        exit /b 1
+    )
+    %PY_CMD% -m venv .venv
+    if errorlevel 1 (
+        echo [ERRORE] Creazione .venv fallita.
+        pause
+        exit /b 1
+    )
+    "%VENV_PY%" -m ensurepip --upgrade >nul 2>&1
+    "%VENV_PY%" -m pip install -r requirements.txt
+    if errorlevel 1 (
+        echo [ERRORE] Reinstall dipendenze fallita.
+        pause
+        exit /b 1
+    )
     "%VENV_PY%" -m pip uninstall -y Pillow pillow 2>nul
     if exist ".venv\Lib\site-packages\PIL" rmdir /s /q ".venv\Lib\site-packages\PIL" 2>nul
     for /d %%D in (".venv\Lib\site-packages\pillow-*.dist-info") do rmdir /s /q "%%D" 2>nul
@@ -155,9 +185,9 @@ if errorlevel 1 (
         pause
         exit /b 1
     )
-    "%VENV_PY%" -c "from PIL import Image; print('Pillow OK', Image.__version__)"
+    "%VENV_PY%" -c "from PIL import Image; assert Image.__version__=='13.0.0'; print('Pillow OK', Image.__version__)"
     if errorlevel 1 (
-        echo [ERRORE] Pillow ancora rotto dopo reinstall. Cancella .venv e rilancia.
+        echo [ERRORE] Pillow ancora rotto dopo rebuild. Controlla Python e riprova.
         pause
         exit /b 1
     )

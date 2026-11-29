@@ -140,8 +140,25 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
     norm_selected = ["NEAR MINT"]
     
     deals = []
+    rarity_allow = None
+    if selected_rarities:
+        rarity_allow = {str(r).strip().lower() for r in selected_rarities if str(r).strip()}
     
     for blueprint_id_str, products in prices_data.items():
+        bp_info = blueprints_map.get(blueprint_id_str, {}) or {}
+        bp_props = bp_info.get("fixed_properties") or {}
+        bp_rarity = (
+            bp_props.get("onepiece_rarity")
+            or bp_props.get("pokemon_rarity")
+            or bp_props.get("mtg_rarity")
+            or bp_props.get("rarity")
+            or bp_info.get("rarity")
+            or ""
+        )
+        if rarity_allow:
+            if str(bp_rarity).strip().lower() not in rarity_allow:
+                continue
+
         lang_items = {}
         
         for product in products:
@@ -163,7 +180,13 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
                 continue
                 
             # Language filter
-            raw_lang = props.get('onepiece_language') or props.get('language') or ''
+            raw_lang = (
+                props.get('onepiece_language')
+                or props.get('mtg_language')
+                or props.get('pokemon_language')
+                or props.get('language')
+                or ''
+            )
             lang = raw_lang.lower() if raw_lang else ''
             if not lang:
                 continue

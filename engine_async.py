@@ -129,6 +129,28 @@ def _normalize_condition(cond: str) -> str:
     return c
 
 
+def resolve_card_image_url(blueprint_or_deal) -> str:
+    """
+    Ricava l'URL immagine carta dai dati blueprint/deal già noti (niente endpoint dedicato,
+    niente salvataggio su disco). Pattern storico: image.url relativo → cardtrader.com.
+    """
+    if not blueprint_or_deal:
+        return ""
+    if isinstance(blueprint_or_deal, dict):
+        for key in ("image_url", "img_url"):
+            existing = blueprint_or_deal.get(key) or ""
+            if existing:
+                if existing.startswith("http"):
+                    return existing
+                return f"https://www.cardtrader.com{existing}"
+        img = blueprint_or_deal.get("image") or {}
+        if isinstance(img, dict):
+            path = img.get("url") or ""
+            if path:
+                return path if path.startswith("http") else f"https://www.cardtrader.com{path}"
+    return ""
+
+
 def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages: list, selected_rarities: list, 
                      min_price: float, max_price: float, min_diff: float, min_diff_pct: float, only_zero: bool,
                      shipping_t1: float = 0.0, shipping_t2: float = 0.0, shipping_t3: float = 0.0,
@@ -285,10 +307,7 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
             props_bp = bp_info.get("fixed_properties") or {}
             card_number = props_bp.get("collector_number") or ""
             
-            img_data = bp_info.get("image") or {}
-            img_url = img_data.get("url") or ""
-            if img_url:
-                img_url = f"https://www.cardtrader.com{img_url}"
+            img_url = resolve_card_image_url(bp_info)
             
             # Final threshold check
             if (price1 >= min_price and price2 <= max_price and 

@@ -162,10 +162,9 @@ async def run_full_maintenance_cycle(settings, force_full_sync: bool = False):
         db_manager.add_remote_log("⚠️ Nessuna espansione visibile trovata.", "error")
         return
 
-    # 3. Scansione Prezzi & Alert
+    # 3. Scansione Prezzi & Alert (solo log locale — niente Telegram)
     quota = db_manager.get_quota_usage()
-    from telegram_utils import notifier
-    
+
     total_exp = len(expansions)
     for i, exp in enumerate(expansions):
         if not db_manager.get_server_status(): 
@@ -214,9 +213,8 @@ async def run_full_maintenance_cycle(settings, force_full_sync: bool = False):
                                 "img_url": deal['image_url']
                             }
                             
-                            log_msg = f"🎯 SNIPER! {deal['card_name']} ({p1}€ -> {p2}€)"
+                            log_msg = f"🎯 SNIPER! {deal['card_name']} ({p1}€ -> {p2}€) | {alert_data.get('url', '')}"
                             db_manager.add_remote_log(log_msg, "deal")
-                            await notifier.send_card_alert(alert_data)
             
             await asyncio.sleep(exp_pause)
         except Exception as e:

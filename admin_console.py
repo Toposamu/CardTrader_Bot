@@ -188,7 +188,7 @@ class AdminConsole(tk.Tk):
         self.entry_sync_time.pack(side=tk.LEFT, padx=3)
 
         # ----- Sniper Thresholds -----
-        f_sniper = ttk.LabelFrame(parent, text="🎯 Soglie Sniper (Alerts Telegram)", padding=8)
+        f_sniper = ttk.LabelFrame(parent, text="🎯 Soglie Sniper", padding=8)
         f_sniper.pack(fill=tk.X, padx=5, pady=5)
 
         rs = ttk.Frame(f_sniper)
@@ -257,14 +257,6 @@ class AdminConsole(tk.Tk):
 
         self.btn_force_run = ttk.Button(row_act, text="🚀 AVVIA SNIPER SCAN ORA", command=self.trigger_manual_run, style="Accent.TButton")
         self.btn_force_run.pack(side=tk.LEFT, padx=5, fill=tk.X, expand=True)
-
-        self.btn_test_tg = ttk.Button(row_act, text="✈️ Test TG", command=self.test_telegram)
-        self.btn_test_tg.pack(side=tk.LEFT, padx=5)
-
-        row_tg = ttk.Frame(f_actions)
-        row_tg.pack(fill=tk.X, pady=4)
-        self.btn_open_tg_console = ttk.Button(row_tg, text="📢 APRI CONSOLE TELEGRAM BOT", command=self.open_telegram_console, style="Accent.TButton")
-        self.btn_open_tg_console.pack(fill=tk.X, padx=5)
 
         # Catalogo
         row_cat = ttk.Frame(f_actions)
@@ -612,7 +604,6 @@ class AdminConsole(tk.Tk):
     def _run_direct_scan(self):
         """Esegue la scansione in un thread separato con logging dettagliato."""
         from engine_async import run_scan_for_expansion
-        from telegram_utils import notifier
 
         filters = self._build_filters_from_ui()
         use_visibility = self.var_use_visibility.get()
@@ -646,7 +637,7 @@ class AdminConsole(tk.Tk):
         asyncio.set_event_loop(loop)
 
         total_deals_found = 0
-        total_alerts_sent = 0
+        total_sniper_hits = 0
 
         try:
             for i, exp in enumerate(expansions):
@@ -688,31 +679,11 @@ class AdminConsole(tk.Tk):
                         name = deal.get("card_name", "?")
                         lang = deal.get("language", "?").upper()
                         pct_display = round((ratio - 1) * 100, 1)
+                        total_sniper_hits += 1
 
                         self.after(0, self.log,
                             f"   🎯 DEAL! {name} [{lang}] — {p1}€ → {p2}€ "
                             f"(+{pct_display}%, +{round(diff_abs,2)}€)", "deal")
-
-                        # Invia notifica Telegram
-                        alert_data = {
-                            "name": name,
-                            "p1": p1,
-                            "p2": p2,
-                            "diff_pct": pct_display,
-                            "diff_abs": round(diff_abs, 2),
-                            "url": deal.get("url", ""),
-                            "img_url": deal.get("image_url", ""),
-                            "language": deal.get("language", "??"),
-                            "card_number": deal.get("card_number", "")
-                        }
-                        try:
-                            success = loop.run_until_complete(notifier.send_card_alert(alert_data))
-                            if success:
-                                total_alerts_sent += 1
-                            else:
-                                self.after(0, self.log, f"   ⚠️ Telegram ha rifiutato l'invio per {name}", "error")
-                        except Exception as tg_err:
-                            self.after(0, self.log, f"   ❌ Errore Telegram: {tg_err}", "error")
             
             self.after(0, lambda: self.lbl_current_task.config(text="PRONTO", foreground="#A6E3A1"))
         except Exception as e:
@@ -723,27 +694,8 @@ class AdminConsole(tk.Tk):
 
         self.after(0, self.log,
             f"✅ SCANSIONE COMPLETATA — {total_deals_found} deal trovati, "
-            f"{total_alerts_sent} alert inviati su Telegram.", "deal")
+            f"{total_sniper_hits} sopra soglia sniper.", "deal")
         self.after(0, lambda: self.btn_force_run.config(state=tk.NORMAL))
-
-    def open_telegram_console(self):
-        from telegram_console import TelegramConsole
-        tg = TelegramConsole(self)
-        tg.grab_set()  # Focus sulla finestra
-        self.log("📢 Console Telegram Bot aperta.", "info")
-
-    def test_telegram(self):
-        from telegram_utils import notifier
-        self.log("✈️ Invio test Telegram...", "scan")
-
-        def run_tg_test():
-            success = asyncio.run(notifier.send_message("🚀 *Test Admin Console*: Va tutto bene!"))
-            if success:
-                self.after(0, self.log, "✅ Messaggio Telegram inviato!", "deal")
-            else:
-                self.after(0, self.log, "❌ Errore invio Telegram.", "error")
-
-        threading.Thread(target=run_tg_test, daemon=True).start()
 
 
 if __name__ == "__main__":

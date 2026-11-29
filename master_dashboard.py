@@ -17,7 +17,6 @@ from PIL import Image, ImageTk
 import db_manager
 from engine_async import run_scan_for_expansion, fetch_expansion_products, analyze_products, fetch_blueprints_for_expansion
 from catalog_sync import check_new_expansions, sync_expansion_cards
-from telegram_utils import notifier
 
 # Colori per i log
 COLORS = {
@@ -35,7 +34,6 @@ class MasterDashboard(tk.Tk):
         
         # Variabili di stato globali
         self.server_is_running = False
-        self.tg_bot_is_running = False
         self.active_section = None
         
         self._setup_styles()
@@ -101,10 +99,6 @@ class MasterDashboard(tk.Tk):
         self.btn_nav_search = ttk.Button(self.sidebar, text="🔍 Ricerca", style="Menu.TButton",
                                          command=lambda: self.show_section("ricerca"))
         self.btn_nav_search.pack(fill=tk.X, pady=5, padx=10)
-        
-        self.btn_nav_tg = ttk.Button(self.sidebar, text="📢 Telegram Bot", style="Menu.TButton",
-                                     command=lambda: self.show_section("telegram"))
-        self.btn_nav_tg.pack(fill=tk.X, pady=5, padx=10)
 
         # Separatore visivo prima della console globale
         tk.Frame(self.sidebar, bg="#45475A", height=1).pack(fill=tk.X, pady=20, padx=10)
@@ -129,7 +123,6 @@ class MasterDashboard(tk.Tk):
         self._init_dashboard_section()
         self._init_catalogo_section()
         self._init_ricerca_section()
-        self._init_telegram_section()
 
     def show_section(self, section_name):
         """Nasconde la sezione corrente e mostra quella richiesta."""
@@ -149,7 +142,7 @@ class MasterDashboard(tk.Tk):
         # Highlight bottone attivo (Semplice)
         buttons = {
             "dashboard": self.btn_nav_dash, "catalogo": self.btn_nav_cat,
-            "ricerca": self.btn_nav_search, "telegram": self.btn_nav_tg
+            "ricerca": self.btn_nav_search
         }
         for name, btn in buttons.items():
             if name == section_name:
@@ -397,11 +390,8 @@ class MasterDashboard(tk.Tk):
         # Pulisci i frame
         for widget in self.search_lang_frame.winfo_children():
             widget.destroy()
-        for widget in self.tg_lang_frame.winfo_children():
-            widget.destroy()
             
         self.search_lang_vars = {}
-        self.tg_lang_vars = {}
         
         # Rigenera Ricerca
         saved_langs = self.config_data.get("langs", ['en', 'jp'])
@@ -409,16 +399,6 @@ class MasterDashboard(tk.Tk):
             var = tk.BooleanVar(value=(lang in saved_langs))
             self.search_lang_vars[lang] = var
             ttk.Checkbutton(self.search_lang_frame, text=lang.upper(), variable=var).pack(side=tk.LEFT, padx=3)
-            
-        # Rigenera Telegram
-        for lang in lang_list:
-            var = tk.BooleanVar(value=True) # poi tg_load_settings sovrascriverà se esiste
-            self.tg_lang_vars[lang] = var
-            ttk.Checkbutton(self.tg_lang_frame, text=lang.upper(), variable=var).pack(side=tk.LEFT, padx=5)
-            
-        # Se Telegram ha già scaricato i settings, ri-applichiamoli alle nuove vars
-        if hasattr(self, '_last_tg_cfg'):
-            self._apply_tg_settings(self._last_tg_cfg)
 
     # ==========================================
     # LOGICA CATALOGO
@@ -724,9 +704,6 @@ class MasterDashboard(tk.Tk):
 
         self.lbl_image = ttk.Label(action_frame, text="Seleziona carta", borderwidth=1, relief="groove", anchor=tk.CENTER)
         self.lbl_image.pack(fill=tk.BOTH, expand=True, pady=5)
-        
-        self.btn_send_tg = ttk.Button(action_frame, text="📢 PUBBLICA SU TELEGRAM", command=self.send_to_telegram, state=tk.DISABLED, style="Accent.TButton")
-        self.btn_send_tg.pack(fill=tk.X, pady=5)
 
     # ==========================================
     # LOGICA RICERCA
@@ -790,7 +767,6 @@ class MasterDashboard(tk.Tk):
             self.tree.delete(item)
         self.deals_metadata.clear()
         self.current_selected_deal = None
-        self.btn_send_tg.config(state=tk.DISABLED)
         self.log(f"Avvio ricerca su {len(exp_ids)} espansioni...", "scan")
 
         threading.Thread(target=self._run_async_fetch_multi, args=(
@@ -862,7 +838,6 @@ class MasterDashboard(tk.Tk):
         
         self.btn_mkm_view.config(state=tk.NORMAL)
         self.btn_mkm_price.config(state=tk.NORMAL)
-        self.btn_send_tg.config(state=tk.NORMAL)
         self.lbl_mkm_info.config(text="")
         self.lbl_image.config(text="Caricamento...", image='')
         threading.Thread(target=self._fetch_and_show_image, args=(blueprint_id,), daemon=True).start()
@@ -916,210 +891,6 @@ class MasterDashboard(tk.Tk):
         else:
             self.lbl_image.config(image='', text=text)
 
-    def send_to_telegram(self):
-        if not self.current_selected_deal: return
-        d = self.current_selected_deal
-        alert_data = {
-            "name": d.get('card_name', '?'), "p1": d.get('price1', 0), "p2": d.get('price2', 0),
-            "diff_pct": d.get('diff_pct', 0), "diff_abs": d.get('diff_abs', 0),
-            "url": d.get('url', ''), "img_url": d.get('img_url', ''), "language": d.get('language', '?'),
-            "card_number": d.get('card_number', '')
-        }
-        self.btn_send_tg.config(state=tk.DISABLED, text="INVIO IN CORSO...")
-        threading.Thread(target=self._run_send_tg, args=(alert_data,), daemon=True).start()
-
-    def _run_send_tg(self, alert_data):
-        try:
-            if asyncio.run(notifier.send_card_alert(alert_data)):
-                self.after(0, self.log, "Segnalazione manuale inviata su Telegram!", "deal")
-            else:
-                self.after(0, self.log, "Errore invio Telegram.", "error")
-        except Exception as e:
-            self.after(0, self.log, f"Errore critico TG: {e}", "error")
-        finally:
-            self.after(0, lambda: self.btn_send_tg.config(state=tk.NORMAL, text="📢 PUBBLICA SU TELEGRAM"))
-
-    def _init_telegram_section(self):
-        frame = tk.Frame(self.main_area, bg="#1E1E2E")
-        self.sections["telegram"] = frame
-        
-        canvas = tk.Canvas(frame, bg="#1E1E2E", highlightthickness=0)
-        scrollbar = ttk.Scrollbar(frame, orient=tk.VERTICAL, command=canvas.yview)
-        scroll_frame = ttk.Frame(canvas)
-        scroll_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.create_window((0, 0), window=scroll_frame, anchor="nw")
-        canvas.configure(yscrollcommand=scrollbar.set)
-        
-        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=10, pady=10)
-        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-        canvas.bind_all("<MouseWheel>", lambda e: canvas.yview_scroll(int(-1*(e.delta/120)), "units"))
-
-        ttk.Label(scroll_frame, text="📢 Configurazione Bot Autonomo (Cloud)", style="Title.TLabel").pack(pady=(10, 20), padx=20, anchor=tk.W)
-        
-        ttk.Label(scroll_frame, text="Questi parametri controllano il comportamento del bot che gira su GitHub Actions.", 
-                  style="Small.TLabel").pack(padx=20, pady=(0, 10), anchor=tk.W)
-
-        # ----- Parametri Scanner Cloud -----
-        f_params = ttk.LabelFrame(scroll_frame, text="Soglie e Logica Notifiche", padding=15)
-        f_params.pack(fill=tk.X, padx=20, pady=10)
-        
-        # Filtro Logic Mode
-        row_mode = ttk.Frame(f_params); row_mode.pack(fill=tk.X, pady=5)
-        ttk.Label(row_mode, text="Modalità Filtro Offerta:").pack(side=tk.LEFT, padx=(0,10))
-        self.var_tg_mode = tk.StringVar(value="OR")
-        ttk.Radiobutton(row_mode, text="OR (Basta un Gap)", variable=self.var_tg_mode, value="OR").pack(side=tk.LEFT, padx=5)
-        ttk.Radiobutton(row_mode, text="AND (Entrambi i Gap)", variable=self.var_tg_mode, value="AND").pack(side=tk.LEFT, padx=5)
-        ttk.Radiobutton(row_mode, text="Solo Diff €", variable=self.var_tg_mode, value="DIFF_ABS").pack(side=tk.LEFT, padx=5)
-        ttk.Radiobutton(row_mode, text="Solo Diff %", variable=self.var_tg_mode, value="DIFF_PCT").pack(side=tk.LEFT, padx=5)
-
-        row_th = ttk.Frame(f_params); row_th.pack(fill=tk.X, pady=5)
-        ttk.Label(row_th, text="Gap Minimo (€):").pack(side=tk.LEFT, padx=(0,5))
-        self.tg_diff_abs = ttk.Entry(row_th, width=6); self.tg_diff_abs.pack(side=tk.LEFT, padx=5)
-        ttk.Label(row_th, text="Gap Minimo (%):").pack(side=tk.LEFT, padx=(20,5))
-        self.tg_diff_pct = ttk.Entry(row_th, width=6); self.tg_diff_pct.pack(side=tk.LEFT, padx=5)
-
-        row_px = ttk.Frame(f_params); row_px.pack(fill=tk.X, pady=5)
-        ttk.Label(row_px, text="Prezzo Min (€):").pack(side=tk.LEFT, padx=(0,5))
-        self.tg_p_min = ttk.Entry(row_px, width=6); self.tg_p_min.pack(side=tk.LEFT, padx=5)
-        ttk.Label(row_px, text="Prezzo Max (€):").pack(side=tk.LEFT, padx=(20,5))
-        self.tg_p_max = ttk.Entry(row_px, width=6); self.tg_p_max.pack(side=tk.LEFT, padx=5)
-
-        # Shipping Tiers TG
-        f_ship = ttk.LabelFrame(scroll_frame, text="Tiers di Spedizione Stimata (Bot)", padding=15)
-        f_ship.pack(fill=tk.X, padx=20, pady=10)
-        row_s = ttk.Frame(f_ship); row_s.pack(fill=tk.X, pady=5)
-        ttk.Label(row_s, text="T1 (<20€):").pack(side=tk.LEFT)
-        self.tg_st1 = ttk.Entry(row_s, width=6); self.tg_st1.pack(side=tk.LEFT, padx=5)
-        ttk.Label(row_s, text="T2 (20-100€):").pack(side=tk.LEFT, padx=(15,0))
-        self.tg_st2 = ttk.Entry(row_s, width=6); self.tg_st2.pack(side=tk.LEFT, padx=5)
-        ttk.Label(row_s, text="T3 (>100€):").pack(side=tk.LEFT, padx=(15,0))
-        self.tg_st3 = ttk.Entry(row_s, width=6); self.tg_st3.pack(side=tk.LEFT, padx=5)
-
-        # Filtri Base
-        f_filters = ttk.LabelFrame(scroll_frame, text="Lingue e Filtri Extra", padding=15)
-        f_filters.pack(fill=tk.X, padx=20, pady=10)
-        
-        row_l = ttk.Frame(f_filters); row_l.pack(fill=tk.X, pady=5)
-        ttk.Label(row_l, text="Lingue:").pack(side=tk.LEFT, padx=5)
-        self.tg_lang_frame = ttk.Frame(row_l)
-        self.tg_lang_frame.pack(side=tk.LEFT)
-        self.tg_lang_vars = {}
-        ttk.Label(self.tg_lang_frame, text="Caricamento...").pack(side=tk.LEFT, padx=3)
-
-        row_chk = ttk.Frame(f_filters); row_chk.pack(fill=tk.X, pady=5)
-        self.tg_var_zero = tk.BooleanVar(value=False)
-        ttk.Checkbutton(row_chk, text="Pubblica SOLO offerte CardTrader Zero", variable=self.tg_var_zero).pack(side=tk.LEFT, padx=5)
-        self.tg_var_exc_grad = tk.BooleanVar(value=False)
-        ttk.Checkbutton(row_chk, text="Escludi Carte Gradate (PSA, BGS, ecc.)", variable=self.tg_var_exc_grad).pack(side=tk.LEFT, padx=20)
-        
-        # Tempistiche
-        f_time = ttk.LabelFrame(scroll_frame, text="Tempistiche e Delay", padding=15)
-        f_time.pack(fill=tk.X, padx=20, pady=10)
-        row_t = ttk.Frame(f_time); row_t.pack(fill=tk.X, pady=5)
-        ttk.Label(row_t, text="Pausa tra scansioni espansioni (sec):").pack(side=tk.LEFT)
-        self.tg_delay_exp = ttk.Entry(row_t, width=6); self.tg_delay_exp.pack(side=tk.LEFT, padx=5)
-        ttk.Label(row_t, text="Pausa tra ciclo globale (min):").pack(side=tk.LEFT, padx=(20,0))
-        self.tg_delay_cycle = ttk.Entry(row_t, width=6); self.tg_delay_cycle.pack(side=tk.LEFT, padx=5)
-
-        # Bottoni Azione
-        f_actions = ttk.Frame(scroll_frame)
-        f_actions.pack(fill=tk.X, padx=20, pady=20)
-        
-        ttk.Button(f_actions, text="💾 SALVA CONFIGURAZIONE SU FIREBASE", command=self.tg_save_settings, style="Accent.TButton").pack(side=tk.LEFT, padx=5)
-        ttk.Button(f_actions, text="🗑 PULISCI REGISTRO DEAL", command=self.tg_clear_history, style="Danger.TButton").pack(side=tk.RIGHT, padx=5)
-        ttk.Button(f_actions, text="🚀 FORZA SCANSIONE ORA (LOCALE)", command=self.tg_force_scan).pack(side=tk.RIGHT, padx=5)
-
-        # Inizializza dati al primo avvio
-        self.after(1000, self.tg_load_settings)
-
-    # ==========================================
-    # LOGICA TELEGRAM BOT
-    # ==========================================
-    def tg_load_settings(self):
-        threading.Thread(target=self._run_tg_load, daemon=True).start()
-
-    def _run_tg_load(self):
-        try:
-            doc = db_manager.db.collection("system").document("telegram_bot_settings").get()
-            if doc.exists:
-                cfg = doc.to_dict()
-                self.after(0, self._apply_tg_settings, cfg)
-                self.after(0, self.log, "Configurazione Telegram scaricata da Firestore.", "info")
-            else:
-                self.after(0, self.log, "Nessuna configurazione TG trovata su Firestore. Uso default.", "system")
-        except Exception as e:
-            self.after(0, self.log, f"Errore load configurazione TG: {e}", "error")
-
-    def _apply_tg_settings(self, cfg):
-        self._last_tg_cfg = cfg
-        self.var_tg_mode.set(cfg.get("filter_mode", "OR"))
-        
-        def set_entry(entry, val):
-            entry.delete(0, tk.END)
-            entry.insert(0, str(val))
-            
-        set_entry(self.tg_diff_abs, cfg.get("diff_abs_min", 2.0))
-        set_entry(self.tg_diff_pct, cfg.get("diff_pct_min", 25.0))
-        set_entry(self.tg_p_min, cfg.get("price_min", 1.0))
-        set_entry(self.tg_p_max, cfg.get("price_max", 1000.0))
-        set_entry(self.tg_st1, cfg.get("shipping_tier1", 3.6))
-        set_entry(self.tg_st2, cfg.get("shipping_tier2", 7.9))
-        set_entry(self.tg_st3, cfg.get("shipping_tier3", 16.6))
-        set_entry(self.tg_delay_exp, cfg.get("delay_between_expansions", 15))
-        set_entry(self.tg_delay_cycle, cfg.get("delay_between_cycles_mins", 60))
-        
-        self.tg_var_zero.set(cfg.get("zero_only", False))
-        self.tg_var_exc_grad.set(cfg.get("exclude_graded", True))
-        
-        active_langs = cfg.get("languages", ["en", "jp"])
-        for lang, var in self.tg_lang_vars.items():
-            var.set(lang in active_langs)
-
-    def tg_save_settings(self):
-        try:
-            cfg = {
-                "filter_mode": self.var_tg_mode.get(),
-                "diff_abs_min": float(self.tg_diff_abs.get()),
-                "diff_pct_min": float(self.tg_diff_pct.get()),
-                "price_min": float(self.tg_p_min.get()),
-                "price_max": float(self.tg_p_max.get()),
-                "shipping_tier1": float(self.tg_st1.get()),
-                "shipping_tier2": float(self.tg_st2.get()),
-                "shipping_tier3": float(self.tg_st3.get()),
-                "delay_between_expansions": int(self.tg_delay_exp.get()),
-                "delay_between_cycles_mins": int(self.tg_delay_cycle.get()),
-                "zero_only": self.tg_var_zero.get(),
-                "exclude_graded": self.tg_var_exc_grad.get(),
-                "languages": [l for l, v in self.tg_lang_vars.items() if v.get()]
-            }
-            threading.Thread(target=self._run_tg_save, args=(cfg,), daemon=True).start()
-        except ValueError:
-            messagebox.showerror("Errore", "Verifica che tutti i valori numerici siano corretti.")
-
-    def _run_tg_save(self, cfg):
-        try:
-            db_manager.db.collection("system").document("telegram_bot_settings").set(cfg)
-            self.after(0, self.log, "Configurazione Telegram SALVATA con successo su Firestore!", "deal")
-            self.after(0, lambda: messagebox.showinfo("Salvataggio", "Configurazione salvata con successo. Il bot cloud la leggerà al prossimo ciclo."))
-        except Exception as e:
-            self.after(0, self.log, f"Errore salvataggio config TG: {e}", "error")
-
-    def tg_clear_history(self):
-        if messagebox.askyesno("Conferma Pulizia", "Vuoi svuotare il registro dei deal pubblicati?\nIl bot potrebbe ripubblicare le stesse offerte."):
-            threading.Thread(target=self._run_clear_history, daemon=True).start()
-
-    def _run_clear_history(self):
-        try:
-            db_manager.clear_deal_registry()
-            self.after(0, self.log, "Registro Deal (Cronologia Telegram) svuotato!", "info")
-            self.after(0, lambda: messagebox.showinfo("Pulizia Completata", "Registro Deal svuotato."))
-        except Exception as e:
-            self.after(0, self.log, f"Errore pulizia registro: {e}", "error")
-
-    def tg_force_scan(self):
-        import subprocess
-        self.log("Avvio scansione forzata locale (crawler_service.py --once)...", "scan")
-        threading.Thread(target=lambda: subprocess.Popen([sys.executable, "crawler_service.py", "--once"]), daemon=True).start()
 
 if __name__ == "__main__":
     app = MasterDashboard()

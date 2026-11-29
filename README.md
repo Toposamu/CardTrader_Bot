@@ -1,6 +1,6 @@
 # CardTrader Sniper
 
-App desktop (Windows) per cercare offerte anomale su CardTrader (One Piece TCG). **Solo avvio manuale** — nessun servizio, task pianificato o bot in background.
+App desktop (Windows) per cercare offerte anomale su CardTrader (**One Piece TCG** e **Pokémon**). **Solo avvio manuale** — nessun servizio, task pianificato o bot in background.
 
 ## Requisiti
 
@@ -31,9 +31,11 @@ Opzionale: `config.json` (creato dalle UI) per preferenze locali di ricerca.
 
 Lo script crea `.venv`, installa `requirements.txt` e avvia **`master_dashboard.py`** (UI unica: click sul logo gioco → Catalogo / Ricerca).
 
-Al lancio clicca il logo (**One Piece TCG** attivo; Pokémon e Magic predisposti). `admin_console.py` / `test_console.py` sono alias deprecati verso la stessa UI.
+Al lancio clicca il logo (**One Piece TCG** o **Pokémon** attivi; Magic resta stub). `admin_console.py` / `test_console.py` sono alias deprecati verso la stessa UI.
 
-Flusso: apri l’app → **Catalogo** (aggiorna database) → **Ricerca** con filtri → risultati live. «Vedi su MKM» apre CardMarket con l’ID locale (click utente). Niente crawler né scrape MKM.
+Flusso: apri l’app → **Catalogo** (lista espansioni + filtri) → **Ricerca** con filtri → risultati live. «Vedi su MKM» apre CardMarket con l’ID locale (click utente). Niente crawler né scrape MKM.
+
+**Pokémon (game_id=5):** all’apertura aggiorna solo lista espansioni e lingue/rarità; i blueprints del set si scaricano quando avvii una ricerca su quell’espansione. Il motore non mescola prezzi reverse e non-reverse.
 
 ## Note
 

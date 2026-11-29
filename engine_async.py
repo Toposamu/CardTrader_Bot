@@ -10,10 +10,13 @@ import asyncio
 import httpx
 from dotenv import load_dotenv
 from firebase_admin import firestore
-import db_manager  # Modulo Firestore creato precedentemente
+from runtime_paths import ensure_app_workdir, env_file_path
 
-# Caricamento delle variabili d'ambiente (.env)
-load_dotenv()
+# .env accanto all'exe / root progetto (prima di db_manager se non già caricato dall'entrypoint)
+ensure_app_workdir()
+load_dotenv(env_file_path())
+
+import db_manager  # Modulo Firestore creato precedentemente
 
 API_KEY = os.getenv("CARDTRADER_API_KEY")
 if not API_KEY:

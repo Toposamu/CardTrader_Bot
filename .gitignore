@@ -20,3 +20,8 @@ firebase_key.json
 # Database / Local logs
 config.json
 *.log
+
+# PyInstaller
+build/
+dist/
+*.spec.bak

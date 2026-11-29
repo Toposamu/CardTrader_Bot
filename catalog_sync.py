@@ -3,10 +3,14 @@ import httpx
 import json
 import asyncio
 from dotenv import load_dotenv
+from runtime_paths import ensure_app_workdir, env_file_path
+
+ensure_app_workdir()
+load_dotenv(env_file_path())
+
 import db_manager
 from engine_async import fetch_blueprints_for_expansion, fetch_expansion_products
 
-load_dotenv()
 API_KEY = os.getenv("CARDTRADER_API_KEY")
 
 def check_new_expansions(game_id: int, synced_ids: list[int] = None):

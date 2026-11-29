@@ -23,7 +23,13 @@ load_dotenv(env_file_path())
 
 # Import moduli bot
 import db_manager
-from engine_async import run_scan_for_expansion, fetch_expansion_products, analyze_products, fetch_blueprints_for_expansion
+from engine_async import (
+    run_scan_for_expansion,
+    fetch_expansion_products,
+    analyze_products,
+    fetch_blueprints_for_expansion,
+    resolve_card_image_url,
+)
 from catalog_sync import check_new_expansions, sync_expansion_cards
 
 # Colori per i log
@@ -988,37 +994,73 @@ class MasterDashboard(tk.Tk):
         ), daemon=True).start()
 
     def _run_async_fetch_multi(self, exp_ids, langs, rarities, p_min, p_max, d_min, dp_min, zero_only, exclude_graded, t1, t2, t3):
-        all_deals = []
+        total = 0
         try:
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             
             for index, exp_id in enumerate(exp_ids):
-                self.after(0, lambda idx=index: self.btn_run_search.config(text=f"RICERCA IN CORSO ({idx+1}/{len(exp_ids)})..."))
+                self.after(
+                    0,
+                    lambda idx=index: self.btn_run_search.config(
+                        text=f"RICERCA IN CORSO ({idx+1}/{len(exp_ids)})..."
+                    ),
+                )
                 blueprints_list = loop.run_until_complete(fetch_blueprints_for_expansion(exp_id))
                 blueprints_map = {str(bp["id"]): bp for bp in blueprints_list} if blueprints_list else {}
                 
                 data = loop.run_until_complete(fetch_expansion_products(exp_id))
-                deals = analyze_products(data, blueprints_map, langs, rarities, p_min, p_max, d_min, dp_min, zero_only, 
-                                         shipping_t1=t1, shipping_t2=t2, shipping_t3=t3, exclude_graded=exclude_graded)
-                all_deals.extend(deals)
+                deals = analyze_products(
+                    data,
+                    blueprints_map,
+                    langs,
+                    rarities,
+                    p_min,
+                    p_max,
+                    d_min,
+                    dp_min,
+                    zero_only,
+                    shipping_t1=t1,
+                    shipping_t2=t2,
+                    shipping_t3=t3,
+                    exclude_graded=exclude_graded,
+                )
+                # Live: aggiorna la tree espansione per espansione (niente attesa fine ciclo)
+                batch = list(deals)
+                total += len(batch)
+                self.after(0, self._append_deals_live, batch, exp_id, index + 1, len(exp_ids), total)
             
             loop.close()
-            self.after(0, self._on_fetch_success, all_deals)
+            self.after(0, self._on_fetch_complete, total)
         except Exception as e:
             self.after(0, self._on_fetch_error, str(e))
 
-    def _on_fetch_success(self, deals):
-        self.btn_run_search.config(text="🚀 AVVIA RICERCA DI TEST SULLA SELEZIONE", state=tk.NORMAL)
-        self.log(f"Ricerca completata: {len(deals)} risultati.", "info")
-        
+    def _append_deals_live(self, deals, exp_id, idx, total_exp, running_total):
         for d in deals:
-            iid = self.tree.insert('', tk.END, values=(
-                d['blueprint_id'], d.get('card_name', 'Sconosciuto'), d['language'].upper(),
-                f"{d['price1']}€", f"{d['price2']}€", f"{d['diff_abs']}€", f"{d['diff_pct']}%",
-                d['url'], d.get('card_number', '')
-            ))
+            iid = self.tree.insert(
+                "",
+                tk.END,
+                values=(
+                    d["blueprint_id"],
+                    d.get("card_name", "Sconosciuto"),
+                    d["language"].upper(),
+                    f"{d['price1']}€",
+                    f"{d['price2']}€",
+                    f"{d['diff_abs']}€",
+                    f"{d['diff_pct']}%",
+                    d["url"],
+                    d.get("card_number", ""),
+                ),
+            )
             self.deals_metadata[iid] = d
+        self.log(
+            f"Espansione {exp_id} [{idx}/{total_exp}]: +{len(deals)} deal (tot {running_total}).",
+            "deal" if deals else "scan",
+        )
+
+    def _on_fetch_complete(self, total):
+        self.btn_run_search.config(text="🚀 AVVIA RICERCA DI TEST SULLA SELEZIONE", state=tk.NORMAL)
+        self.log(f"Ricerca completata: {total} risultati in tempo reale.", "info")
 
     def _on_fetch_error(self, err_msg):
         self.btn_run_search.config(text="🚀 AVVIA RICERCA DI TEST SULLA SELEZIONE", state=tk.NORMAL)
@@ -1053,7 +1095,12 @@ class MasterDashboard(tk.Tk):
         self.btn_mkm_price.config(state=tk.NORMAL)
         self.lbl_mkm_info.config(text="")
         self.lbl_image.config(text="Caricamento...", image='')
-        threading.Thread(target=self._fetch_and_show_image, args=(blueprint_id,), daemon=True).start()
+        # Preferisci URL già risolto nel deal (no cache disco); fallback API blueprint
+        threading.Thread(
+            target=self._fetch_and_show_image,
+            args=(blueprint_id, self.current_selected_deal),
+            daemon=True,
+        ).start()
 
     def open_mkm_page(self):
         if not self.current_coll_num: return
@@ -1078,23 +1125,30 @@ class MasterDashboard(tk.Tk):
         except:
             self.after(0, lambda: self.lbl_mkm_info.config(text="Errore Scraping (Cloudflare?)"))
 
-    def _fetch_and_show_image(self, blueprint_id):
+    def _fetch_and_show_image(self, blueprint_id, deal=None):
+        """Carica anteprima in RAM dall'URL già noto (resolve_card_image_url) — mai su disco."""
         try:
-            url = f"https://api.cardtrader.com/api/v2/blueprints/{blueprint_id}"
-            headers = {"Authorization": f"Bearer {os.getenv('CARDTRADER_API_KEY')}", "Accept": "application/json"}
-            resp = httpx.get(url, headers=headers, timeout=10.0)
-            resp.raise_for_status()
-            img_path = (resp.json().get("image") or {}).get("url", "")
-            if img_path:
-                full_url = f"https://www.cardtrader.com{img_path}"
-                if self.current_selected_deal: self.current_selected_deal['img_url'] = full_url
+            full_url = resolve_card_image_url(deal)
+            if not full_url:
+                url = f"https://api.cardtrader.com/api/v2/blueprints/{blueprint_id}"
+                headers = {
+                    "Authorization": f"Bearer {os.getenv('CARDTRADER_API_KEY')}",
+                    "Accept": "application/json",
+                }
+                resp = httpx.get(url, headers=headers, timeout=10.0)
+                resp.raise_for_status()
+                full_url = resolve_card_image_url(resp.json())
+            if full_url:
+                if self.current_selected_deal:
+                    self.current_selected_deal["img_url"] = full_url
+                    self.current_selected_deal["image_url"] = full_url
                 img_data = httpx.get(full_url, timeout=10.0).content
                 img = Image.open(BytesIO(img_data))
                 img.thumbnail((230, 350))
                 self.after(0, self._update_image, ImageTk.PhotoImage(img))
             else:
                 self.after(0, self._update_image, None, "No Image")
-        except:
+        except Exception:
             self.after(0, self._update_image, None, "Errore API")
 
     def _update_image(self, photo, text=""):

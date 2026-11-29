@@ -3,17 +3,21 @@ import httpx
 import json
 import asyncio
 from dotenv import load_dotenv
+from runtime_paths import ensure_app_workdir, env_file_path
+
+ensure_app_workdir()
+load_dotenv(env_file_path())
+
 import db_manager
 from engine_async import fetch_blueprints_for_expansion, fetch_expansion_products
 
-load_dotenv()
 API_KEY = os.getenv("CARDTRADER_API_KEY")
 
 def check_new_expansions(game_id: int, synced_ids: list[int] = None):
     """
     Controlla le API per ottenere tutte le espansioni.
     Aggiorna il file JSON locale e restituisce (tutte_espansioni, nuove_espansioni).
-    Le nuove espansioni sono quelle non presenti nel local_file o non presenti in synced_ids (Firestore).
+    Le nuove espansioni sono quelle non presenti nel local_file o non presenti in synced_ids (DB locale).
     """
     url = "https://api.cardtrader.com/api/v2/expansions"
     headers = {"Authorization": f"Bearer {API_KEY}", "Accept": "application/json"}
@@ -40,10 +44,10 @@ def check_new_expansions(game_id: int, synced_ids: list[int] = None):
                 
         local_ids = {e["id"] for e in local_expansions}
         
-        # Identifica cosa manca (o localmente o su Firestore)
+        # Identifica cosa manca (locale o DB sync)
         if synced_ids is not None:
             synced_set = set(synced_ids)
-            # Nuove = Non in locale OPPURE non in Firestore
+            # Nuove = Non in file locale OPPURE non in DB sync
             new_expansions = [e for e in server_expansions if e["id"] not in local_ids or e["id"] not in synced_set]
         else:
             new_expansions = [e for e in server_expansions if e["id"] not in local_ids]
@@ -79,7 +83,7 @@ async def sync_expansion_cards(game_id: int, expansion_id: int, expansion_name: 
 async def discover_languages(game_id: int):
     """
     Analizza un campione di espansioni per scoprire le lingue supportate dal gioco.
-    Aggiorna Firebase con i risultati.
+    Aggiorna le impostazioni locali con i risultati.
     """
     print(f"[Language Discovery] Avvio scansione lingue per game {game_id}...")
     # Prende tutte le espansioni (dal file locale appena aggiornato)
@@ -115,11 +119,11 @@ async def discover_languages(game_id: int):
 async def perform_global_catalog_sync(game_id: int, force_update_all: bool = False) -> dict:
     """
     Esegue il ciclo completo:
-    1. Legge cosa c'è su Firestore.
+    1. Legge cosa c'è nel DB locale.
     2. Legge cosa c'è su CardTrader (API).
     3. Se force_update_all è False, sincronizza solo i blueprints delle nuove espansioni.
     4. Se force_update_all è True, scarica i blueprints di tutte le espansioni e 
-       verifica se il numero di carte è aumentato rispetto a quanto salvato su Firestore.
+       verifica se il numero di carte è aumentato rispetto a quanto salvato nel DB locale.
     Restituisce un resoconto.
     """
     print(f"[Global Catalog Sync] Avvio per il gioco {game_id}. Force All: {force_update_all}...")

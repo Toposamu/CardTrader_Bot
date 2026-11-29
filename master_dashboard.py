@@ -13,11 +13,24 @@ from datetime import datetime
 from io import BytesIO
 from PIL import Image, ImageTk
 
+# Bootstrap portatile: cwd + .env PRIMA di LocalDB / API (db_manager init eager)
+from runtime_paths import ensure_app_workdir, env_file_path, get_app_dir, get_bundle_dir
+
+ensure_app_workdir()
+from dotenv import load_dotenv
+
+load_dotenv(env_file_path())
+
 # Import moduli bot
 import db_manager
-from engine_async import run_scan_for_expansion, fetch_expansion_products, analyze_products, fetch_blueprints_for_expansion
+from engine_async import (
+    run_scan_for_expansion,
+    fetch_expansion_products,
+    analyze_products,
+    fetch_blueprints_for_expansion,
+    resolve_card_image_url,
+)
 from catalog_sync import check_new_expansions, sync_expansion_cards
-from telegram_utils import notifier
 
 # Colori per i log
 COLORS = {
@@ -25,26 +38,186 @@ COLORS = {
     "error": "#EF5350", "wait": "#AB47BC", "system": "#B0BEC5",
 }
 
-class MasterDashboard(tk.Tk):
+
+def _resolve_asset(*parts: str) -> str:
+    """Logo/asset: prova cartella bundle (_MEIPASS), poi cartella app, poi sorgente."""
+    candidates = (
+        os.path.join(get_bundle_dir(), *parts),
+        os.path.join(get_app_dir(), *parts),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), *parts),
+    )
+    for path in candidates:
+        if os.path.isfile(path):
+            return path
+    return candidates[0]
+
+
+# Giochi supportati / predisposti (UI unica al lancio)
+SUPPORTED_GAMES = [
+    {
+        "id": 15,
+        "name": "One Piece TCG",
+        "enabled": True,
+        "blurb": "Attivo — catalogo e ricerca",
+        "logo": "logo_onepiece.png",
+        "accent": "#E6452F",
+    },
+    {
+        "id": None,
+        "name": "Pokémon",
+        "enabled": False,
+        "blurb": "In arrivo",
+        "logo": "logo_pokemon.png",
+        "accent": "#2890C8",
+    },
+    {
+        "id": None,
+        "name": "Magic",
+        "enabled": False,
+        "blurb": "In arrivo",
+        "logo": "logo_magic.png",
+        "accent": "#5A3C8C",
+    },
+]
+
+
+class GameLauncher(tk.Tk):
+    """Schermata iniziale: click sul logo/carta → apre MasterDashboard."""
+
+    LOGO_SIZE = 168  # stessa dimensione per tutti i giochi
+
     def __init__(self):
         super().__init__()
-        self.title("CardTrader Sniper — Master Dashboard")
+        self.title("CardTrader Sniper — Scegli gioco")
+        self.geometry("820x460")
+        self.minsize(680, 400)
+        self.configure(bg="#1E1E2E")
+        self._logo_refs = []
+        self._setup_styles()
+        self._build()
+
+    def _setup_styles(self):
+        style = ttk.Style(self)
+        style.theme_use("clam")
+        style.configure(".", background="#1E1E2E", foreground="#CDD6F4", font=("Segoe UI", 10))
+        style.configure("Hero.TLabel", font=("Segoe UI", 20, "bold"), foreground="#F9E2AF", background="#1E1E2E")
+        style.configure("Sub.TLabel", font=("Segoe UI", 10), foreground="#BAC2DE", background="#1E1E2E")
+
+    def _load_logo(self, filename: str):
+        path = _resolve_asset("assets", filename)
+        try:
+            img = Image.open(path).convert("RGBA")
+            img = img.resize((self.LOGO_SIZE, self.LOGO_SIZE), Image.Resampling.LANCZOS)
+            photo = ImageTk.PhotoImage(img)
+            self._logo_refs.append(photo)
+            return photo
+        except Exception as exc:
+            print(f"[GameLauncher] logo non caricato ({path}): {exc}")
+            return None
+
+    def _build(self):
+        ttk.Label(self, text="CardTrader Sniper", style="Hero.TLabel").pack(pady=(24, 4))
+        ttk.Label(
+            self,
+            text="Clicca il logo del gioco per entrare. Solo avvio manuale — dati in locale (USB).",
+            style="Sub.TLabel",
+        ).pack(pady=(0, 16))
+
+        box = tk.Frame(self, bg="#1E1E2E")
+        box.pack(fill=tk.BOTH, expand=True, padx=28)
+
+        for game in SUPPORTED_GAMES:
+            card = tk.Frame(
+                box,
+                bg="#181825",
+                highlightthickness=2,
+                highlightbackground=game["accent"] if game["enabled"] else "#313244",
+                cursor="hand2" if game["enabled"] else "arrow",
+                padx=14,
+                pady=14,
+            )
+            card.pack(side=tk.LEFT, expand=True, fill=tk.BOTH, padx=10)
+
+            photo = self._load_logo(game["logo"])
+            if photo:
+                logo_lbl = tk.Label(card, image=photo, bg="#181825", cursor=card.cget("cursor"))
+                logo_lbl.image = photo  # evita GC su Windows/Tk
+            else:
+                logo_lbl = tk.Label(
+                    card,
+                    text=game["name"][:2].upper(),
+                    bg="#181825",
+                    fg=game["accent"],
+                    font=("Segoe UI", 28, "bold"),
+                    width=8,
+                    height=4,
+                    cursor=card.cget("cursor"),
+                )
+            logo_lbl.pack()
+
+            name_lbl = tk.Label(
+                card,
+                text=game["name"],
+                bg="#181825",
+                fg="#CDD6F4" if game["enabled"] else "#6C7086",
+                font=("Segoe UI", 12, "bold"),
+                cursor=card.cget("cursor"),
+            )
+            name_lbl.pack(pady=(10, 2))
+            blurb_lbl = tk.Label(
+                card,
+                text=game["blurb"],
+                bg="#181825",
+                fg="#A6E3A1" if game["enabled"] else "#585B70",
+                font=("Segoe UI", 9),
+                cursor=card.cget("cursor"),
+            )
+            blurb_lbl.pack()
+
+            if game["enabled"]:
+                for w in (card, logo_lbl, name_lbl, blurb_lbl):
+                    w.bind("<Button-1>", lambda _e, g=game: self._open_game(g))
+                    w.bind("<Enter>", lambda _e, c=card, a=game["accent"]: c.configure(highlightbackground="#F9E2AF"))
+                    w.bind("<Leave>", lambda _e, c=card, a=game["accent"]: c.configure(highlightbackground=a))
+
+        ttk.Label(
+            self,
+            text="UI unificata: Catalogo · Ricerca  ·  (admin_console / test_console deprecati)",
+            style="Sub.TLabel",
+        ).pack(side=tk.BOTTOM, pady=12)
+
+    def _open_game(self, game: dict):
+        game_id = game.get("id")
+        if not game.get("enabled") or game_id is None:
+            return
+        self.destroy()
+        app = MasterDashboard(game_id=int(game_id), game_name=game["name"])
+        app.mainloop()
+
+
+class MasterDashboard(tk.Tk):
+    BTN_AVVIA_IDLE = "▶  AVVIA"
+    BTN_AVVIA_BUSY = "RICERCA…"
+
+    def __init__(self, game_id: int = 15, game_name: str = "One Piece"):
+        super().__init__()
+        self.game_id = int(game_id)
+        self.game_name = game_name
+        self.title(f"CardTrader Sniper — {self.game_name}")
         self.geometry("1400x900")
         self.minsize(1100, 700)
         self.configure(bg="#1E1E2E")
         
         # Variabili di stato globali
-        self.server_is_running = False
-        self.tg_bot_is_running = False
         self.active_section = None
         
         self._setup_styles()
         self._build_layout()
         
-        # Inizializza sulla prima sezione
-        self.show_section("dashboard")
+        # Principale = catalogo espansioni (niente quota / modalità manuale)
+        self.show_section("catalogo")
         
-        self.log("Master Dashboard inizializzata.", "system")
+        self.log(f"Master Dashboard — {self.game_name}.", "system")
 
     def _setup_styles(self):
         style = ttk.Style(self)
@@ -57,9 +230,38 @@ class MasterDashboard(tk.Tk):
         style.configure("TLabelframe", background="#1E1E2E", foreground="#89B4FA", font=("Segoe UI", 10, "bold"))
         style.configure("TLabelframe.Label", background="#1E1E2E", foreground="#89B4FA")
         
-        # Entry (Contrasto stile terminale)
-        style.configure("TEntry", fieldbackground="#000000", foreground="#00FF00", 
-                        insertcolor="#FFFFFF", bordercolor="#89B4FA", padding=5)
+        # Entry scuri (coerenti col tema)
+        style.configure(
+            "TEntry",
+            fieldbackground="#11111B",
+            foreground="#CDD6F4",
+            insertcolor="#CDD6F4",
+            bordercolor="#45475A",
+            padding=5,
+        )
+        style.map("TEntry", fieldbackground=[("focus", "#181825")])
+        
+        # Treeview scuro (lista espansioni + risultati ricerca)
+        style.configure(
+            "Treeview",
+            background="#11111B",
+            fieldbackground="#11111B",
+            foreground="#CDD6F4",
+            borderwidth=0,
+            rowheight=24,
+        )
+        style.configure(
+            "Treeview.Heading",
+            background="#181825",
+            foreground="#89B4FA",
+            relief="flat",
+            font=("Segoe UI", 9, "bold"),
+        )
+        style.map(
+            "Treeview",
+            background=[("selected", "#45475A")],
+            foreground=[("selected", "#FFFFFF")],
+        )
         
         # Testi specifici
         style.configure("Title.TLabel", font=("Segoe UI", 14, "bold"), foreground="#F9E2AF", background="#1E1E2E")
@@ -70,6 +272,14 @@ class MasterDashboard(tk.Tk):
         style.configure("TButton", padding=5, font=("Segoe UI", 10))
         style.configure("Accent.TButton", background="#89B4FA", foreground="#1E1E2E", font=("Segoe UI", 10, "bold"))
         style.map("Accent.TButton", background=[("active", "#74C7EC")])
+        style.configure(
+            "Avvia.TButton",
+            background="#A6E3A1",
+            foreground="#1E1E2E",
+            font=("Segoe UI", 11, "bold"),
+            padding=(18, 8),
+        )
+        style.map("Avvia.TButton", background=[("active", "#94E2D5"), ("disabled", "#585B70")])
         style.configure("Danger.TButton", background="#F38BA8", foreground="#1E1E2E", font=("Segoe UI", 9, "bold"))
         style.map("Danger.TButton", background=[("active", "#EF5350")])
         
@@ -87,13 +297,22 @@ class MasterDashboard(tk.Tk):
         
         # Logo/Titolo Sidebar
         tk.Label(self.sidebar, text="CT SNIPER", font=("Segoe UI", 18, "bold"), 
-                 bg="#181825", fg="#89B4FA", pady=20).pack(fill=tk.X)
+                 bg="#181825", fg="#89B4FA", pady=12).pack(fill=tk.X)
+        tk.Label(
+            self.sidebar,
+            text=self.game_name,
+            font=("Segoe UI", 10),
+            bg="#181825",
+            fg="#A6E3A1",
+        ).pack(fill=tk.X, pady=(0, 8))
+        ttk.Button(
+            self.sidebar,
+            text="← Cambia gioco",
+            style="Menu.TButton",
+            command=self._back_to_game_select,
+        ).pack(fill=tk.X, pady=(0, 10), padx=10)
                  
-        # Bottoni Navigazione
-        self.btn_nav_dash = ttk.Button(self.sidebar, text="🏠 Dashboard", style="Menu.TButton", 
-                                       command=lambda: self.show_section("dashboard"))
-        self.btn_nav_dash.pack(fill=tk.X, pady=5, padx=10)
-        
+        # Bottoni Navigazione (catalogo = schermata principale)
         self.btn_nav_cat = ttk.Button(self.sidebar, text="🗂 Catalogo", style="Menu.TButton",
                                       command=lambda: self.show_section("catalogo"))
         self.btn_nav_cat.pack(fill=tk.X, pady=5, padx=10)
@@ -101,10 +320,6 @@ class MasterDashboard(tk.Tk):
         self.btn_nav_search = ttk.Button(self.sidebar, text="🔍 Ricerca", style="Menu.TButton",
                                          command=lambda: self.show_section("ricerca"))
         self.btn_nav_search.pack(fill=tk.X, pady=5, padx=10)
-        
-        self.btn_nav_tg = ttk.Button(self.sidebar, text="📢 Telegram Bot", style="Menu.TButton",
-                                     command=lambda: self.show_section("telegram"))
-        self.btn_nav_tg.pack(fill=tk.X, pady=5, padx=10)
 
         # Separatore visivo prima della console globale
         tk.Frame(self.sidebar, bg="#45475A", height=1).pack(fill=tk.X, pady=20, padx=10)
@@ -126,10 +341,8 @@ class MasterDashboard(tk.Tk):
         self.sections = {}
         
         # Inizializza i container per ogni sezione
-        self._init_dashboard_section()
         self._init_catalogo_section()
         self._init_ricerca_section()
-        self._init_telegram_section()
 
     def show_section(self, section_name):
         """Nasconde la sezione corrente e mostra quella richiesta."""
@@ -145,11 +358,14 @@ class MasterDashboard(tk.Tk):
             self.sections[section_name].pack(fill=tk.BOTH, expand=True)
             self.active_section = section_name
             self.log(f"Navigato verso: {section_name}", "info")
+            # Ad ogni apertura Ricerca: refresh lingue/rarità da API+DB
+            if section_name == "ricerca":
+                self.fetch_languages_thread()
             
         # Highlight bottone attivo (Semplice)
         buttons = {
-            "dashboard": self.btn_nav_dash, "catalogo": self.btn_nav_cat,
-            "ricerca": self.btn_nav_search, "telegram": self.btn_nav_tg
+            "catalogo": self.btn_nav_cat,
+            "ricerca": self.btn_nav_search,
         }
         for name, btn in buttons.items():
             if name == section_name:
@@ -166,175 +382,35 @@ class MasterDashboard(tk.Tk):
         self.log_text.see(tk.END)
         self.log_text.config(state="disabled")
 
-    # ==========================================
-    # PLACEHOLDER SEZIONI (da riempire dopo)
-    # ==========================================
-    def _init_dashboard_section(self):
-        frame = tk.Frame(self.main_area, bg="#1E1E2E")
-        self.sections["dashboard"] = frame
-        
-        # Canvas per scorrimento
-        canvas = tk.Canvas(frame, bg="#1E1E2E", highlightthickness=0)
-        scrollbar = ttk.Scrollbar(frame, orient=tk.VERTICAL, command=canvas.yview)
-        scroll_frame = ttk.Frame(canvas)
-        
-        scroll_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.create_window((0, 0), window=scroll_frame, anchor="nw")
-        canvas.configure(yscrollcommand=scrollbar.set)
-        
-        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=10, pady=10)
-        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-        canvas.bind_all("<MouseWheel>", lambda e: canvas.yview_scroll(int(-1*(e.delta/120)), "units"))
-
-        ttk.Label(scroll_frame, text="⚡ Pannello di Controllo Principale", style="Title.TLabel").pack(pady=(10, 20), anchor=tk.W)
-
-        # ----- Stato Server (Master Switch) -----
-        f_status = ttk.LabelFrame(scroll_frame, text="Stato Crawler Server (GitHub Action)", padding=15)
-        f_status.pack(fill=tk.X, pady=10)
-
-        row_status = ttk.Frame(f_status)
-        row_status.pack(fill=tk.X)
-        self.lbl_server_status = ttk.Label(row_status, text="Stato: In caricamento...", style="Status.TLabel")
-        self.lbl_server_status.pack(side=tk.LEFT, padx=5)
-        self.btn_toggle_server = ttk.Button(row_status, text="...", command=self.toggle_server, style="Accent.TButton")
-        self.btn_toggle_server.pack(side=tk.RIGHT, padx=5)
-        
-        ttk.Button(row_status, text="🚀 AVVIA ORA (REMOTO)", command=self.force_remote_scan).pack(side=tk.RIGHT, padx=5)
-
-        row_info = ttk.Frame(f_status)
-        row_info.pack(fill=tk.X, pady=(10, 0))
-        self.lbl_last_run = ttk.Label(row_info, text="Ultimo Controllo: ---", style="Small.TLabel")
-        self.lbl_last_run.pack(side=tk.LEFT, padx=5)
-        self.lbl_live_status = ttk.Label(row_info, text="⏸ In attesa...", style="Small.TLabel")
-        self.lbl_live_status.pack(side=tk.RIGHT, padx=5)
-
-        # ----- Quota Firebase -----
-        f_quota = ttk.LabelFrame(scroll_frame, text="Utilizzo Quota Firebase", padding=15)
-        f_quota.pack(fill=tk.X, pady=10)
-
-        row_q = ttk.Frame(f_quota)
-        row_q.pack(fill=tk.X)
-        self.lbl_reads = ttk.Label(row_q, text="Letture: ...")
-        self.lbl_reads.pack(side=tk.LEFT, padx=5)
-        self.lbl_writes = ttk.Label(row_q, text="Scritture: ...")
-        self.lbl_writes.pack(side=tk.LEFT, padx=30)
-        ttk.Button(row_q, text="🔄 Aggiorna Quota", command=self.refresh_quota).pack(side=tk.RIGHT, padx=5)
-
-        # Avvio automatismi dashboard
-        self.after(500, self.status_refresh_loop)
-        self.after(800, self.refresh_quota)
-        self.after(1000, self._start_log_listener)
-
-    # ==========================================
-    # LOGICA DASHBOARD
-    # ==========================================
-    def status_refresh_loop(self):
-        threading.Thread(target=self._refresh_status_thread, daemon=True).start()
-        self.after(30000, self.status_refresh_loop)
-
-    def _refresh_status_thread(self):
-        status = db_manager.get_server_status()
-        self.after(0, self._update_status_ui, status)
-
-    def _update_status_ui(self, is_running):
-        self.server_is_running = is_running
-        if is_running:
-            self.lbl_server_status.config(text="● ONLINE (Attivo su GitHub)", foreground="#A6E3A1")
-            self.btn_toggle_server.config(text="SPEGNI CRAWLER", style="Danger.TButton")
-        else:
-            self.lbl_server_status.config(text="● OFFLINE", foreground="#F38BA8")
-            self.btn_toggle_server.config(text="ACCENDI CRAWLER", style="Accent.TButton")
-
-    def toggle_server(self):
-        new_status = not self.server_is_running
-        self.log(f"Impostazione Master Switch: {'ON' if new_status else 'OFF'}...", "system")
-        threading.Thread(target=self._set_status_thread, args=(new_status,), daemon=True).start()
-
-    def _set_status_thread(self, status):
-        db_manager.set_server_status(status)
-        self.after(0, self._update_status_ui, status)
-        msg = f"Master Switch {'AVVIATO ✅' if status else 'FERMATO 🛑'}"
-        self.after(0, self.log, msg, "info")
-
-    def force_remote_scan(self):
-        if not messagebox.askyesno("Conferma", "Vuoi forzare un ciclo di scansione immediato su GitHub?\n(Il crawler partirà entro 1-2 minuti se è acceso)"):
-            return
-        
-        self.log("Invio comando di scansione remota...", "system")
-        threading.Thread(target=self._run_force_remote_thread, daemon=True).start()
-
-    def _run_force_remote_thread(self):
-        try:
-            db_manager.db.collection("system").document("crawler_settings").update({"force_run_trigger": True})
-            self.after(0, self.log, "🚀 Comando inviato! Il crawler remoto si attiverà a breve.", "deal")
-        except Exception as e:
-            self.after(0, self.log, f"❌ Errore invio comando: {e}", "error")
-
-    def refresh_quota(self):
-        threading.Thread(target=self._fetch_quota, daemon=True).start()
-
-    def _fetch_quota(self):
-        quota = db_manager.get_quota_usage()
-        self.after(0, self._update_quota_ui, quota)
-
-    def _update_quota_ui(self, quota):
-        r = quota.get("reads", 0)
-        w = quota.get("writes", 0)
-        r_color = "#EF5350" if r > 40000 else "#CDD6F4"
-        w_color = "#EF5350" if w > 16000 else "#CDD6F4"
-        self.lbl_reads.config(text=f"Letture: {r}/50.000", foreground=r_color)
-        self.lbl_writes.config(text=f"Scritture: {w}/20.000", foreground=w_color)
-
-    def _start_log_listener(self):
-        def on_status_change(doc_snapshot, changes, read_time):
-            if not doc_snapshot: return
-            data = doc_snapshot[0].to_dict()
-            msg = data.get("current_msg", "")
-            status = data.get("current_status", "idle")
-            icon = "🟢" if status == "running" else "⏸ " if status == "idle" else "⚪"
-            lr = data.get("last_run")
-            
-            def update_ui():
-                self.lbl_live_status.config(text=f"{icon} {msg}" if msg else f"{icon} In attesa...")
-                if lr:
-                    dt = lr if isinstance(lr, datetime) else datetime.fromtimestamp(lr.timestamp())
-                    self.lbl_last_run.config(text=f"Ultimo: {dt.strftime('%d/%m %H:%M:%S')}")
-                if msg and hasattr(self, '_last_live_msg') and msg != self._last_live_msg:
-                    log_type = "scan" if "Scansione" in msg else ("deal" if "SNIPER" in msg else "info")
-                    self.log(msg, log_type)
-                self._last_live_msg = msg
-            self.after(0, update_ui)
-
-        self._last_live_msg = ""
-        try:
-            db_manager.status_ref.on_snapshot(on_status_change)
-            self.log("Listener Firebase Real-Time attivato.", "info")
-        except Exception as e:
-            self.log(f"Errore listener: {e}", "error")
-
     def _init_catalogo_section(self):
         frame = tk.Frame(self.main_area, bg="#1E1E2E")
         self.sections["catalogo"] = frame
         
-        ttk.Label(frame, text="🗂 Gestione Catalogo ed Espansioni", style="Title.TLabel").pack(pady=20, padx=20, anchor=tk.W)
+        ttk.Label(frame, text="🗂 Catalogo espansioni", style="Title.TLabel").pack(pady=20, padx=20, anchor=tk.W)
 
         # ----- Azioni Globali -----
-        f_actions = ttk.LabelFrame(frame, text="Azioni Globali Catalogo", padding=15)
+        f_actions = ttk.LabelFrame(frame, text="Database locale", padding=15)
         f_actions.pack(fill=tk.X, padx=20, pady=5)
         
         row_cat = ttk.Frame(f_actions)
         row_cat.pack(fill=tk.X)
-        ttk.Label(row_cat, text="ID Gioco:").pack(side=tk.LEFT, padx=5)
-        self.entry_game_id = ttk.Entry(row_cat, width=5)
-        self.entry_game_id.insert(0, "15")
-        self.entry_game_id.pack(side=tk.LEFT, padx=3)
-        self.btn_check_expansions = ttk.Button(row_cat, text="Aggiorna Database Catalogo (Nuove Espansioni)", command=self.check_expansions)
+        ttk.Label(row_cat, text=self.game_name).pack(side=tk.LEFT, padx=5)
+        self.btn_check_expansions = ttk.Button(
+            row_cat,
+            text="Aggiorna database",
+            command=self.check_expansions,
+            style="Accent.TButton",
+        )
         self.btn_check_expansions.pack(side=tk.LEFT, padx=10)
-        self.btn_sync_db = ttk.Button(row_cat, text="Aggiorna Carte Mancanti (Sync)", command=self.sync_db_cards)
+        self.btn_sync_db = ttk.Button(row_cat, text="Aggiorna carte mancanti (Sync)", command=self.sync_db_cards)
         self.btn_sync_db.pack(side=tk.RIGHT, padx=5)
 
         # ----- Lista Espansioni -----
-        f_exp = ttk.LabelFrame(frame, text="Espansioni (Tasto dx: Escludi/Includi)", padding=15)
+        f_exp = ttk.LabelFrame(
+            frame,
+            text="Espansioni — click destro: nascondi / mostra  ·  attive in alto, nascoste in grigio in fondo",
+            padding=15,
+        )
         f_exp.pack(fill=tk.BOTH, expand=True, padx=20, pady=10)
         
         self.exp_tree = ttk.Treeview(f_exp, columns=("name",), show='tree')
@@ -343,15 +419,17 @@ class MasterDashboard(tk.Tk):
         exp_scroll.pack(side=tk.RIGHT, fill=tk.Y)
         self.exp_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         
-        self.exp_tree.tag_configure("excluded", foreground="#585B70") # Grigio scuro per escluse
-        self.exp_tree.tag_configure("active", foreground="#A6E3A1")   # Verde per attive
+        # Attive verde chiaro; nascoste grigio; sfondo tree scuro (stile Treeview)
+        self.exp_tree.tag_configure("section", foreground="#89B4FA", font=("Segoe UI", 10, "bold"))
+        self.exp_tree.tag_configure("excluded", foreground="#A6ADC8")
+        self.exp_tree.tag_configure("active", foreground="#A6E3A1")  # light green OK
         
         self.exp_tree.bind("<Button-3>", self.toggle_exclude_expansion)
         
         self.all_expansions = []
         self.excluded_expansions = set()
         
-        # Caricamento configurazione locale per le esclusioni
+        # Preferenze ricerca (lingue ecc.) in config.json; visibilità espansioni → DB locale
         self.config_file = "config.json"
         self._load_local_config()
         
@@ -362,75 +440,115 @@ class MasterDashboard(tk.Tk):
     # LOGICA LINGUE E CATALOGO
     # ==========================================
     def fetch_languages_thread(self):
-        threading.Thread(target=self._run_fetch_languages, daemon=True).start()
+        threading.Thread(target=self._run_fetch_dynamic_filters, daemon=True).start()
 
-    def _run_fetch_languages(self):
-        try:
-            game_id = int(self.entry_game_id.get())
-        except:
-            game_id = 15
+    def _run_fetch_dynamic_filters(self):
+        """Ad ogni apertura: lingue/rarità da API + catalogo locale (spazio UI per +1–2 voci)."""
+        game_id = self.game_id
+        lang_list = []
+        rarity_from_api = []
         try:
             url = f"https://api.cardtrader.com/api/v2/categories?game_id={game_id}"
             headers = {"Authorization": f"Bearer {os.getenv('CARDTRADER_API_KEY')}"}
             resp = httpx.get(url, headers=headers, timeout=10.0)
             resp.raise_for_status()
             cats = resp.json()
-            
-            lang_list = []
+
             for c in cats:
-                if 'Single Card' in c.get('name', '') or c.get('id') == 192:
-                    for p in c.get('properties', []):
-                        if 'language' in p.get('name', '').lower():
-                            lang_list = p.get('possible_values', [])
-                            break
-                    if lang_list:
-                        break
-            
-            if not lang_list:
-                lang_list = ['en', 'jp'] # Fallback
-                
-            self.after(0, self._render_languages, lang_list)
+                if "Single Card" in c.get("name", "") or c.get("id") == 192:
+                    for p in c.get("properties", []):
+                        pname = (p.get("name") or "").lower()
+                        vals = p.get("possible_values") or []
+                        if "language" in pname and vals:
+                            lang_list = list(vals)
+                        if "rarity" in pname and vals:
+                            rarity_from_api = list(vals)
         except Exception as e:
-            self.after(0, self.log, f"Errore fetch lingue: {e}", "error")
+            self.after(0, self.log, f"Errore fetch filtri API: {e}", "error")
+
+        if not lang_list:
+            settings = db_manager.get_crawler_settings()
+            lang_list = settings.get("available_languages") or ["en", "jp", "it"]
+
+        rarity_local = db_manager.get_known_rarities(game_id)
+        fallback_rarities = [
+            "Common", "Uncommon", "Rare", "Super Rare", "Secret Rare",
+            "Alternate Art", "Promo", "Leader", "Special", "DON!!",
+        ]
+        rarity_list = []
+        seen = set()
+        for r in list(rarity_from_api) + list(rarity_local) + fallback_rarities:
+            key = str(r).strip()
+            if not key or key.lower() in seen:
+                continue
+            seen.add(key.lower())
+            rarity_list.append(key)
+
+        self.after(0, self._render_languages, lang_list)
+        self.after(0, self._render_rarities, rarity_list)
+        self.after(
+            0,
+            self.log,
+            f"Filtri dinamici: {len(lang_list)} lingue, {len(rarity_list)} rarità.",
+            "info",
+        )
+
+    def _render_filter_checkboxes(self, parent, values, saved, var_dict_attr, spare_slots=2):
+        """Checkbox dinamiche + slot vuoti predisposti per nuove voci API."""
+        for widget in parent.winfo_children():
+            widget.destroy()
+        var_dict = {}
+        setattr(self, var_dict_attr, var_dict)
+        for val in values:
+            default_on = (val in saved) if saved else True
+            var = tk.BooleanVar(value=default_on)
+            var_dict[val] = var
+            short = val if len(val) <= 8 else (val[:6] + "…")
+            ttk.Checkbutton(parent, text=short, variable=var).pack(side=tk.LEFT, padx=2)
+        # Predisposizione grafica per 1–2 opzioni future
+        for _ in range(spare_slots):
+            ttk.Label(parent, text="·", foreground="#585B70").pack(side=tk.LEFT, padx=4)
 
     def _render_languages(self, lang_list):
-        # Pulisci i frame
-        for widget in self.search_lang_frame.winfo_children():
-            widget.destroy()
-        for widget in self.tg_lang_frame.winfo_children():
-            widget.destroy()
-            
-        self.search_lang_vars = {}
-        self.tg_lang_vars = {}
-        
-        # Rigenera Ricerca
-        saved_langs = self.config_data.get("langs", ['en', 'jp'])
-        for lang in lang_list:
-            var = tk.BooleanVar(value=(lang in saved_langs))
-            self.search_lang_vars[lang] = var
-            ttk.Checkbutton(self.search_lang_frame, text=lang.upper(), variable=var).pack(side=tk.LEFT, padx=3)
-            
-        # Rigenera Telegram
-        for lang in lang_list:
-            var = tk.BooleanVar(value=True) # poi tg_load_settings sovrascriverà se esiste
-            self.tg_lang_vars[lang] = var
-            ttk.Checkbutton(self.tg_lang_frame, text=lang.upper(), variable=var).pack(side=tk.LEFT, padx=5)
-            
-        # Se Telegram ha già scaricato i settings, ri-applichiamoli alle nuove vars
-        if hasattr(self, '_last_tg_cfg'):
-            self._apply_tg_settings(self._last_tg_cfg)
+        if not hasattr(self, "search_lang_frame"):
+            return
+        saved = self.config_data.get("langs", list(lang_list))
+        self._render_filter_checkboxes(
+            self.search_lang_frame, lang_list, saved, "search_lang_vars", spare_slots=2
+        )
+
+    def _render_rarities(self, rarity_list):
+        if not hasattr(self, "search_rarity_frame"):
+            return
+        saved = self.config_data.get("rarities", list(rarity_list))
+        self._render_filter_checkboxes(
+            self.search_rarity_frame, rarity_list, saved, "search_rarity_vars", spare_slots=2
+        )
 
     # ==========================================
     # LOGICA CATALOGO
     # ==========================================
     def _load_local_config(self):
+        """Carica preferenze UI (lingue/ricerca). La visibilità espansioni arriva dal DB."""
+        self.config_data = {}
         try:
             if os.path.exists(self.config_file):
                 with open(self.config_file, "r") as f:
-                    data = json.load(f)
-                    self.excluded_expansions = set(data.get("excluded_expansions", []))
-        except:
-            self.excluded_expansions = set()
+                    self.config_data = json.load(f)
+        except Exception:
+            self.config_data = {}
+        # Fallback legacy da config.json finché il DB non risponde
+        self.excluded_expansions = set(self.config_data.get("excluded_expansions", []))
+
+    def _sync_hidden_from_db(self, game_id: int):
+        """Allinea excluded_expansions al flag hidden del DB locale (fonte di verità)."""
+        try:
+            hidden = db_manager.get_hidden_expansion_ids(game_id)
+            if hidden or db_manager.get_synced_expansion_ids(game_id):
+                self.excluded_expansions = set(hidden)
+                self._save_local_config("excluded_expansions", list(self.excluded_expansions))
+        except Exception as e:
+            self.log(f"Visibilità DB non disponibile, uso config locale: {e}", "wait")
 
     def _save_local_config(self, key, value):
         try:
@@ -455,10 +573,7 @@ class MasterDashboard(tk.Tk):
         threading.Thread(target=self._run_startup_sync, daemon=True).start()
 
     def _run_startup_sync(self):
-        try:
-            game_id = int(self.entry_game_id.get())
-        except ValueError:
-            game_id = 15
+        game_id = self.game_id
         synced_ids = db_manager.get_synced_expansion_ids(game_id)
         all_exps, new_exps = check_new_expansions(game_id, synced_ids)
         
@@ -470,6 +585,7 @@ class MasterDashboard(tk.Tk):
             e["name"] = self.format_expansion_name(e.get("name", "Sconosciuta"))
             
         self.all_expansions = all_exps
+        self._sync_hidden_from_db(game_id)
         self.after(0, self._render_expansions)
         
         if new_exps:
@@ -486,9 +602,20 @@ class MasterDashboard(tk.Tk):
         
         active_list.sort(key=lambda x: x["name"])
         excluded_list.sort(key=lambda x: x["name"])
-        
+
+        self.exp_tree.insert(
+            '', tk.END, iid="__hdr_active",
+            text=f"▸ Attive ({len(active_list)}) — in scansione",
+            tags=("section",),
+        )
         for e in active_list:
             self.exp_tree.insert('', tk.END, iid=str(e["id"]), text=e["name"], tags=("active",))
+
+        self.exp_tree.insert(
+            '', tk.END, iid="__hdr_hidden",
+            text=f"▸ Nascoste ({len(excluded_list)}) — grigio, in fondo",
+            tags=("section",),
+        )
         for e in excluded_list:
             self.exp_tree.insert('', tk.END, iid=str(e["id"]), text=e["name"], tags=("excluded",))
             
@@ -497,8 +624,12 @@ class MasterDashboard(tk.Tk):
 
     def toggle_exclude_expansion(self, event):
         item_id = self.exp_tree.identify_row(event.y)
-        if not item_id: return
-        item_id_int = int(item_id)
+        if not item_id or item_id.startswith("__hdr_"):
+            return
+        try:
+            item_id_int = int(item_id)
+        except ValueError:
+            return
         
         is_hidden = item_id_int not in self.excluded_expansions
         if is_hidden:
@@ -506,24 +637,18 @@ class MasterDashboard(tk.Tk):
         else:
             self.excluded_expansions.remove(item_id_int)
             
-        try:
-            game_id = int(self.entry_game_id.get())
-        except ValueError:
-            game_id = 15
-            
+        game_id = self.game_id
         threading.Thread(target=db_manager.set_expansion_visibility, args=(game_id, item_id_int, is_hidden), daemon=True).start()
         self._save_local_config("excluded_expansions", list(self.excluded_expansions))
         self._render_expansions()
-        self.log(f"Espansione {item_id_int} impostata come {'Nascosta' if is_hidden else 'Visibile'}.", "info")
+        name = next((e["name"] for e in self.all_expansions if e["id"] == item_id_int), str(item_id_int))
+        self.log(f"Espansione «{name}» → {'nascosta' if is_hidden else 'attiva'}.", "info")
 
     def check_expansions(self):
-        try:
-            game_id = int(self.entry_game_id.get())
-            self.btn_check_expansions.config(state=tk.DISABLED)
-            self.log(f"Aggiornamento COMPLETO database per gioco {game_id}...", "scan")
-            threading.Thread(target=self._run_check_expansions, args=(game_id,), daemon=True).start()
-        except ValueError:
-            messagebox.showerror("Errore", "ID Gioco deve essere un numero.")
+        game_id = self.game_id
+        self.btn_check_expansions.config(state=tk.DISABLED)
+        self.log("Aggiornamento database catalogo in corso...", "scan")
+        threading.Thread(target=self._run_check_expansions, args=(game_id,), daemon=True).start()
 
     def _run_check_expansions(self, game_id):
         from catalog_sync import perform_global_catalog_sync
@@ -555,17 +680,15 @@ class MasterDashboard(tk.Tk):
         threading.Thread(target=self._run_full_sync_thread, daemon=True).start()
 
     def _run_full_sync_thread(self):
-        try:
-            game_id = int(self.entry_game_id.get())
-        except ValueError:
-            game_id = 15
+        game_id = self.game_id
+        sync_label = "Aggiorna carte mancanti (Sync)"
         try:
             synced_ids = db_manager.get_synced_expansion_ids(game_id)
             all_exps, new_exps = check_new_expansions(game_id, synced_ids)
             
             if not new_exps:
                 self.after(0, self.log, "Il database è già sincronizzato con le API.", "info")
-                self.after(0, lambda: self.btn_sync_db.config(state=tk.NORMAL, text="Aggiorna Carte Mancanti (Sync)"))
+                self.after(0, lambda: self.btn_sync_db.config(state=tk.NORMAL, text=sync_label))
                 return
             
             for e in all_exps:
@@ -578,7 +701,7 @@ class MasterDashboard(tk.Tk):
             self._run_sync_db_cards(game_id, exp_ids_to_sync)
         except Exception as e:
             self.after(0, self.log, f"Sincronizzazione fallita: {e}", "error")
-            self.after(0, lambda: self.btn_sync_db.config(state=tk.NORMAL, text="Aggiorna Carte Mancanti (Sync)"))
+            self.after(0, lambda: self.btn_sync_db.config(state=tk.NORMAL, text=sync_label))
 
     def _run_sync_db_cards(self, game_id, exp_ids, background=False):
         loop = asyncio.new_event_loop()
@@ -593,7 +716,12 @@ class MasterDashboard(tk.Tk):
         finally:
             loop.close()
             if not background:
-                self.after(0, lambda: self.btn_sync_db.config(state=tk.NORMAL, text="Aggiorna Carte Mancanti (Sync)"))
+                self.after(
+                    0,
+                    lambda: self.btn_sync_db.config(
+                        state=tk.NORMAL, text="Aggiorna carte mancanti (Sync)"
+                    ),
+                )
 
     def _init_ricerca_section(self):
         frame = tk.Frame(self.main_area, bg="#1E1E2E")
@@ -605,32 +733,47 @@ class MasterDashboard(tk.Tk):
             try:
                 with open(self.config_file, "r") as f:
                     self.config_data = json.load(f)
-            except: pass
+            except Exception:
+                pass
             
         self.deals_metadata = {}
         self.current_selected_deal = None
 
-        ttk.Label(frame, text="🔍 Ricerca Personale", style="Title.TLabel").pack(pady=10, padx=20, anchor=tk.W)
+        # Header: titolo + AVVIA compatto (non a tutta larghezza)
+        header = tk.Frame(frame, bg="#1E1E2E")
+        header.pack(fill=tk.X, padx=20, pady=(12, 4))
+        ttk.Label(header, text="🔍 Ricerca", style="Title.TLabel").pack(side=tk.LEFT)
+        self.lbl_search_status = ttk.Label(header, text="Seleziona le espansioni, poi avvia.", style="Small.TLabel")
+        self.lbl_search_status.pack(side=tk.LEFT, padx=(16, 0))
+        self.btn_run_search = ttk.Button(
+            header,
+            text=self.BTN_AVVIA_IDLE,
+            command=self.start_test,
+            style="Avvia.TButton",
+        )
+        self.btn_run_search.pack(side=tk.RIGHT)
 
-        # --- Pannello Superiore (Parametri + Espansioni) ---
-        top_pane = ttk.Frame(frame)
-        top_pane.pack(fill=tk.X, padx=20, pady=5)
+        # --- Pannello Superiore: filtri (sinistra) + lista espansioni ampia (destra) ---
+        top_pane = tk.Frame(frame, bg="#1E1E2E")
+        top_pane.pack(fill=tk.BOTH, padx=20, pady=6)
+        top_pane.columnconfigure(0, weight=3, minsize=420)
+        top_pane.columnconfigure(1, weight=2, minsize=320)
+        top_pane.rowconfigure(0, weight=1)
+
+        param_frame = ttk.LabelFrame(top_pane, text="Filtri locali", padding=12)
+        param_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
         
-        # Parametri
-        param_frame = ttk.LabelFrame(top_pane, text="Parametri di Ricerca (Locali)", padding=10)
-        param_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 5))
-        
-        r0 = ttk.Frame(param_frame); r0.pack(fill=tk.X, pady=2)
+        r0 = ttk.Frame(param_frame); r0.pack(fill=tk.X, pady=3)
         ttk.Label(r0, text="Prezzo Min:").pack(side=tk.LEFT, padx=2)
         self.entry_pmin = ttk.Entry(r0, width=6); self.entry_pmin.insert(0, str(self.config_data.get("pmin", 1.0))); self.entry_pmin.pack(side=tk.LEFT, padx=2)
-        ttk.Label(r0, text="Prezzo Max:").pack(side=tk.LEFT, padx=10)
+        ttk.Label(r0, text="Max:").pack(side=tk.LEFT, padx=(10, 2))
         self.entry_pmax = ttk.Entry(r0, width=6); self.entry_pmax.insert(0, str(self.config_data.get("pmax", 1000.0))); self.entry_pmax.pack(side=tk.LEFT, padx=2)
-        ttk.Label(r0, text="Diff Min (€):").pack(side=tk.LEFT, padx=10)
+        ttk.Label(r0, text="Diff Min (€):").pack(side=tk.LEFT, padx=(10, 2))
         self.entry_dmin = ttk.Entry(r0, width=6); self.entry_dmin.insert(0, str(self.config_data.get("dmin", 2.0))); self.entry_dmin.pack(side=tk.LEFT, padx=2)
-        ttk.Label(r0, text="Diff (%):").pack(side=tk.LEFT, padx=10)
+        ttk.Label(r0, text="Diff (%):").pack(side=tk.LEFT, padx=(10, 2))
         self.entry_dpmin = ttk.Entry(r0, width=6); self.entry_dpmin.insert(0, str(self.config_data.get("dpmin", 25.0))); self.entry_dpmin.pack(side=tk.LEFT, padx=2)
 
-        r1 = ttk.Frame(param_frame); r1.pack(fill=tk.X, pady=2)
+        r1 = ttk.Frame(param_frame); r1.pack(fill=tk.X, pady=3)
         ttk.Label(r1, text="Lingue:").pack(side=tk.LEFT, padx=2)
         self.search_lang_frame = ttk.Frame(r1)
         self.search_lang_frame.pack(side=tk.LEFT)
@@ -638,46 +781,61 @@ class MasterDashboard(tk.Tk):
         ttk.Label(self.search_lang_frame, text="Caricamento...").pack(side=tk.LEFT, padx=3)
             
         self.var_zero = tk.BooleanVar(value=self.config_data.get("zero_only", False))
-        ttk.Checkbutton(r1, text="Solo CT Zero", variable=self.var_zero).pack(side=tk.LEFT, padx=15)
+        ttk.Checkbutton(
+            r1,
+            text="Solo CardTrader Zero",
+            variable=self.var_zero,
+        ).pack(side=tk.LEFT, padx=12)
         self.var_exc_grad = tk.BooleanVar(value=self.config_data.get("exclude_graded", False))
         ttk.Checkbutton(r1, text="No Gradate", variable=self.var_exc_grad).pack(side=tk.LEFT, padx=5)
 
-        r2 = ttk.Frame(param_frame); r2.pack(fill=tk.X, pady=2)
+        r2 = ttk.Frame(param_frame); r2.pack(fill=tk.X, pady=3)
         ttk.Label(r2, text="Rarità:").pack(side=tk.LEFT, padx=2)
+        self.search_rarity_frame = ttk.Frame(r2)
+        self.search_rarity_frame.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self.search_rarity_vars = {}
-        rarities_list = ['Common', 'Uncommon', 'Rare', 'Super Rare', 'Secret Rare', 'Alternate Art', 'Promo', 'Leader', 'Special', 'DON!!']
-        saved_rarities = self.config_data.get("rarities", rarities_list)
-        for r in rarities_list:
-            var = tk.BooleanVar(value=(r in saved_rarities))
-            self.search_rarity_vars[r] = var
-            ttk.Checkbutton(r2, text=r[:3], variable=var).pack(side=tk.LEFT, padx=2)
+        ttk.Label(self.search_rarity_frame, text="Caricamento...").pack(side=tk.LEFT, padx=3)
 
-        r3 = ttk.Frame(param_frame); r3.pack(fill=tk.X, pady=2)
+        r3 = ttk.Frame(param_frame); r3.pack(fill=tk.X, pady=3)
         ttk.Label(r3, text="Sped T1 (<20€):").pack(side=tk.LEFT, padx=2)
         self.entry_st1 = ttk.Entry(r3, width=5); self.entry_st1.insert(0, str(self.config_data.get("shipping_tier1", 3.60))); self.entry_st1.pack(side=tk.LEFT, padx=2)
-        ttk.Label(r3, text="T2 (20-100€):").pack(side=tk.LEFT, padx=10)
+        ttk.Label(r3, text="T2 (20-100€):").pack(side=tk.LEFT, padx=(10, 2))
         self.entry_st2 = ttk.Entry(r3, width=5); self.entry_st2.insert(0, str(self.config_data.get("shipping_tier2", 7.90))); self.entry_st2.pack(side=tk.LEFT, padx=2)
-        ttk.Label(r3, text="T3 (>100€):").pack(side=tk.LEFT, padx=10)
+        ttk.Label(r3, text="T3 (>100€):").pack(side=tk.LEFT, padx=(10, 2))
         self.entry_st3 = ttk.Entry(r3, width=5); self.entry_st3.insert(0, str(self.config_data.get("shipping_tier3", 16.60))); self.entry_st3.pack(side=tk.LEFT, padx=2)
 
-        # Espansioni
-        exp_frame = ttk.LabelFrame(top_pane, text="Espansioni da Scansionare", padding=10)
-        exp_frame.pack(side=tk.RIGHT, fill=tk.Y, padx=(5, 0))
-        self.search_exp_listbox = tk.Listbox(exp_frame, selectmode=tk.EXTENDED, width=40, height=8, bg="#11111B", fg="#CDD6F4", relief=tk.FLAT)
-        exp_list_scroll = ttk.Scrollbar(exp_frame, orient=tk.VERTICAL, command=self.search_exp_listbox.yview)
+        # Lista espansioni più alta e leggibile
+        exp_frame = ttk.LabelFrame(top_pane, text="Espansioni da scansionare", padding=10)
+        exp_frame.grid(row=0, column=1, sticky="nsew")
+        exp_hint = ttk.Label(exp_frame, text="Ctrl/Shift + click per multi-selezione", style="Small.TLabel")
+        exp_hint.pack(anchor=tk.W, pady=(0, 4))
+        exp_list_wrap = tk.Frame(exp_frame, bg="#11111B")
+        exp_list_wrap.pack(fill=tk.BOTH, expand=True)
+        self.search_exp_listbox = tk.Listbox(
+            exp_list_wrap,
+            selectmode=tk.EXTENDED,
+            width=42,
+            height=16,
+            bg="#11111B",
+            fg="#CDD6F4",
+            selectbackground="#45475A",
+            selectforeground="#FFFFFF",
+            activestyle="none",
+            relief=tk.FLAT,
+            highlightthickness=0,
+            font=("Segoe UI", 10),
+            exportselection=False,
+        )
+        exp_list_scroll = ttk.Scrollbar(exp_list_wrap, orient=tk.VERTICAL, command=self.search_exp_listbox.yview)
         self.search_exp_listbox.configure(yscrollcommand=exp_list_scroll.set)
         self.search_exp_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         exp_list_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-        
-        self.btn_run_search = ttk.Button(frame, text="🚀 AVVIA RICERCA DI TEST SULLA SELEZIONE", command=self.start_test, style="Accent.TButton")
-        self.btn_run_search.pack(fill=tk.X, padx=20, pady=5)
 
-        # --- Contenitore Inferiore (Risultati + Anteprima) ---
-        bottom_pane = ttk.Frame(frame)
-        bottom_pane.pack(fill=tk.BOTH, expand=True, padx=20, pady=5)
+        # --- Risultati + anteprima ---
+        bottom_pane = tk.Frame(frame, bg="#1E1E2E")
+        bottom_pane.pack(fill=tk.BOTH, expand=True, padx=20, pady=(4, 12))
 
-        # Treeview
-        tree_frame = ttk.Frame(bottom_pane)
+        tree_frame = tk.Frame(bottom_pane, bg="#1E1E2E")
         tree_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         cols = ("blueprint", "card_name", "lang", "price1", "price2", "diff_abs", "diff_pct", "url", "coll_num")
         self.tree = ttk.Treeview(tree_frame, columns=cols, show='headings')
@@ -708,25 +866,29 @@ class MasterDashboard(tk.Tk):
         self.tree.bind("<Double-1>", self.on_double_click)
         self.tree.bind("<<TreeviewSelect>>", self.on_select)
 
-        # Anteprima e Azioni
-        action_frame = ttk.Frame(bottom_pane, width=250)
+        action_frame = tk.Frame(bottom_pane, bg="#1E1E2E", width=250)
         action_frame.pack(side=tk.RIGHT, fill=tk.Y, padx=(10, 0))
         action_frame.pack_propagate(False)
         
-        mkm_frame = ttk.LabelFrame(action_frame, text="Cardmarket", padding=5)
+        mkm_frame = ttk.LabelFrame(action_frame, text="Cardmarket", padding=8)
         mkm_frame.pack(fill=tk.X, pady=(0, 10))
-        self.btn_mkm_view = ttk.Button(mkm_frame, text="Vedi su MKM", command=self.open_mkm_page, state=tk.DISABLED)
+        self.btn_mkm_view = ttk.Button(
+            mkm_frame, text="Vedi su MKM", command=self.open_mkm_page, state=tk.DISABLED
+        )
         self.btn_mkm_view.pack(fill=tk.X, pady=2)
-        self.btn_mkm_price = ttk.Button(mkm_frame, text="Anteprima MKM", command=self.fetch_mkm_preview, state=tk.DISABLED)
-        self.btn_mkm_price.pack(fill=tk.X, pady=2)
         self.lbl_mkm_info = ttk.Label(mkm_frame, text="", font=("Segoe UI", 9, "italic"))
         self.lbl_mkm_info.pack(pady=2)
 
-        self.lbl_image = ttk.Label(action_frame, text="Seleziona carta", borderwidth=1, relief="groove", anchor=tk.CENTER)
+        self.lbl_image = tk.Label(
+            action_frame,
+            text="Seleziona carta",
+            bg="#11111B",
+            fg="#BAC2DE",
+            bd=1,
+            relief="groove",
+            anchor=tk.CENTER,
+        )
         self.lbl_image.pack(fill=tk.BOTH, expand=True, pady=5)
-        
-        self.btn_send_tg = ttk.Button(action_frame, text="📢 PUBBLICA SU TELEGRAM", command=self.send_to_telegram, state=tk.DISABLED, style="Accent.TButton")
-        self.btn_send_tg.pack(fill=tk.X, pady=5)
 
     # ==========================================
     # LOGICA RICERCA
@@ -784,13 +946,14 @@ class MasterDashboard(tk.Tk):
         langs = [l for l, v in self.search_lang_vars.items() if v.get()]
         rarities = [r for r, v in self.search_rarity_vars.items() if v.get()]
         
-        self.btn_run_search.config(text=f"RICERCA IN CORSO ({len(exp_ids)} espansioni)...", state=tk.DISABLED)
+        self.btn_run_search.config(text=self.BTN_AVVIA_BUSY, state=tk.DISABLED)
+        if hasattr(self, "lbl_search_status"):
+            self.lbl_search_status.config(text=f"In corso su {len(exp_ids)} espansioni…")
         
         for item in self.tree.get_children():
             self.tree.delete(item)
         self.deals_metadata.clear()
         self.current_selected_deal = None
-        self.btn_send_tg.config(state=tk.DISABLED)
         self.log(f"Avvio ricerca su {len(exp_ids)} espansioni...", "scan")
 
         threading.Thread(target=self._run_async_fetch_multi, args=(
@@ -799,40 +962,80 @@ class MasterDashboard(tk.Tk):
         ), daemon=True).start()
 
     def _run_async_fetch_multi(self, exp_ids, langs, rarities, p_min, p_max, d_min, dp_min, zero_only, exclude_graded, t1, t2, t3):
-        all_deals = []
+        total = 0
         try:
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             
             for index, exp_id in enumerate(exp_ids):
-                self.after(0, lambda idx=index: self.btn_run_search.config(text=f"RICERCA IN CORSO ({idx+1}/{len(exp_ids)})..."))
+                self.after(0, self._set_search_progress, index + 1, len(exp_ids))
                 blueprints_list = loop.run_until_complete(fetch_blueprints_for_expansion(exp_id))
                 blueprints_map = {str(bp["id"]): bp for bp in blueprints_list} if blueprints_list else {}
                 
                 data = loop.run_until_complete(fetch_expansion_products(exp_id))
-                deals = analyze_products(data, blueprints_map, langs, rarities, p_min, p_max, d_min, dp_min, zero_only, 
-                                         shipping_t1=t1, shipping_t2=t2, shipping_t3=t3, exclude_graded=exclude_graded)
-                all_deals.extend(deals)
+                deals = analyze_products(
+                    data,
+                    blueprints_map,
+                    langs,
+                    rarities,
+                    p_min,
+                    p_max,
+                    d_min,
+                    dp_min,
+                    zero_only,
+                    shipping_t1=t1,
+                    shipping_t2=t2,
+                    shipping_t3=t3,
+                    exclude_graded=exclude_graded,
+                )
+                # Live: aggiorna la tree espansione per espansione (niente attesa fine ciclo)
+                batch = list(deals)
+                total += len(batch)
+                self.after(0, self._append_deals_live, batch, exp_id, index + 1, len(exp_ids), total)
             
             loop.close()
-            self.after(0, self._on_fetch_success, all_deals)
+            self.after(0, self._on_fetch_complete, total)
         except Exception as e:
             self.after(0, self._on_fetch_error, str(e))
 
-    def _on_fetch_success(self, deals):
-        self.btn_run_search.config(text="🚀 AVVIA RICERCA DI TEST SULLA SELEZIONE", state=tk.NORMAL)
-        self.log(f"Ricerca completata: {len(deals)} risultati.", "info")
-        
+    def _append_deals_live(self, deals, exp_id, idx, total_exp, running_total):
         for d in deals:
-            iid = self.tree.insert('', tk.END, values=(
-                d['blueprint_id'], d.get('card_name', 'Sconosciuto'), d['language'].upper(),
-                f"{d['price1']}€", f"{d['price2']}€", f"{d['diff_abs']}€", f"{d['diff_pct']}%",
-                d['url'], d.get('card_number', '')
-            ))
+            iid = self.tree.insert(
+                "",
+                tk.END,
+                values=(
+                    d["blueprint_id"],
+                    d.get("card_name", "Sconosciuto"),
+                    d["language"].upper(),
+                    f"{d['price1']}€",
+                    f"{d['price2']}€",
+                    f"{d['diff_abs']}€",
+                    f"{d['diff_pct']}%",
+                    d["url"],
+                    d.get("card_number", ""),
+                ),
+            )
             self.deals_metadata[iid] = d
+        self.log(
+            f"Espansione {exp_id} [{idx}/{total_exp}]: +{len(deals)} deal (tot {running_total}).",
+            "deal" if deals else "scan",
+        )
+
+    def _set_search_progress(self, idx, total_exp):
+        self.btn_run_search.config(text=self.BTN_AVVIA_BUSY)
+        if hasattr(self, "lbl_search_status"):
+            self.lbl_search_status.config(text=f"Espansione {idx}/{total_exp}…")
+
+    def _on_fetch_complete(self, total):
+        self.btn_run_search.config(text=self.BTN_AVVIA_IDLE, state=tk.NORMAL)
+        if hasattr(self, "lbl_search_status"):
+            self.lbl_search_status.config(text=f"Completata — {total} risultati.")
+        self.log(f"Ricerca completata: {total} risultati in tempo reale.", "info")
 
     def _on_fetch_error(self, err_msg):
-        self.btn_run_search.config(text="🚀 AVVIA RICERCA DI TEST SULLA SELEZIONE", state=tk.NORMAL)
+        self.btn_run_search.config(text=self.BTN_AVVIA_IDLE, state=tk.NORMAL)
+        if hasattr(self, "lbl_search_status"):
+            self.lbl_search_status.config(text="Errore — riprova.")
         self.log(f"Errore ricerca: {err_msg}", "error")
         messagebox.showerror("Errore API", f"Si è verificato un errore:\n{err_msg}")
 
@@ -854,273 +1057,105 @@ class MasterDashboard(tk.Tk):
 
     def on_select(self, event):
         item_id = self.tree.focus()
-        if not item_id: return
+        if not item_id:
+            return
         item = self.tree.item(item_id)
-        blueprint_id = item['values'][0]
-        self.current_coll_num = item['values'][8]
+        blueprint_id = item["values"][0]
+        self.current_coll_num = item["values"][8]
         self.current_selected_deal = self.deals_metadata.get(item_id)
-        
+
         self.btn_mkm_view.config(state=tk.NORMAL)
-        self.btn_mkm_price.config(state=tk.NORMAL)
-        self.btn_send_tg.config(state=tk.NORMAL)
         self.lbl_mkm_info.config(text="")
-        self.lbl_image.config(text="Caricamento...", image='')
-        threading.Thread(target=self._fetch_and_show_image, args=(blueprint_id,), daemon=True).start()
+        self.lbl_image.config(text="Caricamento...", image="")
+        threading.Thread(
+            target=self._fetch_and_show_image,
+            args=(blueprint_id, self.current_selected_deal),
+            daemon=True,
+        ).start()
+
+    def _resolve_mkm_ids(self) -> list[str]:
+        """ID CardMarket da deal (blueprint sync) o SQLite locale — niente scrape."""
+        deal = self.current_selected_deal or {}
+        ids = deal.get("card_market_ids") or []
+        if isinstance(ids, str):
+            ids = [p.strip() for p in ids.split(",") if p.strip()]
+        else:
+            ids = [str(x).strip() for x in ids if x is not None and str(x).strip()]
+        if ids:
+            return ids
+        bp = deal.get("blueprint_id") or getattr(self, "current_coll_num", None)
+        # blueprint_id numerico dal deal; coll_num è collector number — usa focus tree
+        try:
+            item_id = self.tree.focus()
+            if item_id:
+                bp = self.tree.item(item_id)["values"][0]
+        except Exception:
+            pass
+        if bp is None:
+            return []
+        return db_manager.get_cardmarket_ids(int(bp))
 
     def open_mkm_page(self):
-        if not self.current_coll_num: return
-        webbrowser.open(f"https://www.cardmarket.com/en/OnePiece/Products/Search?searchString={self.current_coll_num}")
+        """Apre il browser su CardMarket con idProduct locale (click utente OK)."""
+        ids = self._resolve_mkm_ids()
+        if not ids:
+            messagebox.showinfo(
+                "CardMarket",
+                "Nessun ID MKM per questa carta.\n\n"
+                "Prova «Aggiorna database». Se resta vuoto, CardTrader "
+                "non ha collegato un ID CardMarket a questo blueprint.",
+            )
+            return
+        mkm_id = ids[0]
+        url = f"https://www.cardmarket.com/en/OnePiece/Products?idProduct={mkm_id}"
+        self.lbl_mkm_info.config(text=f"idProduct={mkm_id}")
+        webbrowser.open(url)
 
-    def fetch_mkm_preview(self):
-        if not self.current_coll_num: return
-        self.lbl_mkm_info.config(text="Recupero prezzi MKM...")
-        threading.Thread(target=self._mkm_scraping_thread, daemon=True).start()
-
-    def _mkm_scraping_thread(self):
+    def _fetch_and_show_image(self, blueprint_id, deal=None):
+        """Anteprima in RAM: URL da path blueprint CT id (metodo storico), mai su disco."""
         try:
-            url = f"https://www.cardmarket.com/en/OnePiece/Products/Search?searchString={self.current_coll_num}"
-            headers = {"User-Agent": "Mozilla/5.0"}
-            with httpx.Client(headers=headers, follow_redirects=True) as client:
-                html = client.get(url, timeout=10.0).text
-                def ext(l):
-                    m = re.search(rf'<dt class="col-6 col-xl-5">{l}</dt>\s*<dd class="col-6 col-xl-7"><span>(.*?)</span>', html)
-                    return m.group(1).replace("&nbsp;", " ") if m else "N/D"
-                res = f"Low: {ext('From')}\nTrend: {ext('Price Trend')}\nAvg 30d: {ext('30-days average price')}"
-                self.after(0, lambda: self.lbl_mkm_info.config(text=res))
-        except:
-            self.after(0, lambda: self.lbl_mkm_info.config(text="Errore Scraping (Cloudflare?)"))
-
-    def _fetch_and_show_image(self, blueprint_id):
-        try:
-            url = f"https://api.cardtrader.com/api/v2/blueprints/{blueprint_id}"
-            headers = {"Authorization": f"Bearer {os.getenv('CARDTRADER_API_KEY')}", "Accept": "application/json"}
-            resp = httpx.get(url, headers=headers, timeout=10.0)
-            resp.raise_for_status()
-            img_path = (resp.json().get("image") or {}).get("url", "")
-            if img_path:
-                full_url = f"https://www.cardtrader.com{img_path}"
-                if self.current_selected_deal: self.current_selected_deal['img_url'] = full_url
-                img_data = httpx.get(full_url, timeout=10.0).content
+            full_url = resolve_card_image_url(deal)
+            if not full_url:
+                local_path = db_manager.get_local_image_url(int(blueprint_id))
+                full_url = resolve_card_image_url({"image_url": local_path}) if local_path else ""
+            if not full_url:
+                url = f"https://api.cardtrader.com/api/v2/blueprints/{blueprint_id}"
+                headers = {
+                    "Authorization": f"Bearer {os.getenv('CARDTRADER_API_KEY')}",
+                    "Accept": "application/json",
+                }
+                resp = httpx.get(url, headers=headers, timeout=10.0)
+                resp.raise_for_status()
+                full_url = resolve_card_image_url(resp.json())
+            if full_url:
+                if self.current_selected_deal:
+                    self.current_selected_deal["img_url"] = full_url
+                    self.current_selected_deal["image_url"] = full_url
+                img_data = httpx.get(full_url, timeout=10.0, follow_redirects=True).content
                 img = Image.open(BytesIO(img_data))
                 img.thumbnail((230, 350))
                 self.after(0, self._update_image, ImageTk.PhotoImage(img))
             else:
                 self.after(0, self._update_image, None, "No Image")
-        except:
-            self.after(0, self._update_image, None, "Errore API")
+        except Exception:
+            self.after(0, self._update_image, None, "Errore immagine")
 
     def _update_image(self, photo, text=""):
         if photo:
             self.lbl_image.config(image=photo, text="")
             self.current_image = photo
         else:
-            self.lbl_image.config(image='', text=text)
+            self.lbl_image.config(image="", text=text)
 
-    def send_to_telegram(self):
-        if not self.current_selected_deal: return
-        d = self.current_selected_deal
-        alert_data = {
-            "name": d.get('card_name', '?'), "p1": d.get('price1', 0), "p2": d.get('price2', 0),
-            "diff_pct": d.get('diff_pct', 0), "diff_abs": d.get('diff_abs', 0),
-            "url": d.get('url', ''), "img_url": d.get('img_url', ''), "language": d.get('language', '?'),
-            "card_number": d.get('card_number', '')
-        }
-        self.btn_send_tg.config(state=tk.DISABLED, text="INVIO IN CORSO...")
-        threading.Thread(target=self._run_send_tg, args=(alert_data,), daemon=True).start()
+    def _back_to_game_select(self):
+        self.destroy()
+        GameLauncher().mainloop()
 
-    def _run_send_tg(self, alert_data):
-        try:
-            if asyncio.run(notifier.send_card_alert(alert_data)):
-                self.after(0, self.log, "Segnalazione manuale inviata su Telegram!", "deal")
-            else:
-                self.after(0, self.log, "Errore invio Telegram.", "error")
-        except Exception as e:
-            self.after(0, self.log, f"Errore critico TG: {e}", "error")
-        finally:
-            self.after(0, lambda: self.btn_send_tg.config(state=tk.NORMAL, text="📢 PUBBLICA SU TELEGRAM"))
 
-    def _init_telegram_section(self):
-        frame = tk.Frame(self.main_area, bg="#1E1E2E")
-        self.sections["telegram"] = frame
-        
-        canvas = tk.Canvas(frame, bg="#1E1E2E", highlightthickness=0)
-        scrollbar = ttk.Scrollbar(frame, orient=tk.VERTICAL, command=canvas.yview)
-        scroll_frame = ttk.Frame(canvas)
-        scroll_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.create_window((0, 0), window=scroll_frame, anchor="nw")
-        canvas.configure(yscrollcommand=scrollbar.set)
-        
-        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=10, pady=10)
-        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-        canvas.bind_all("<MouseWheel>", lambda e: canvas.yview_scroll(int(-1*(e.delta/120)), "units"))
+def main():
+    """Entrypoint unico: scelta gioco → Master Dashboard."""
+    GameLauncher().mainloop()
 
-        ttk.Label(scroll_frame, text="📢 Configurazione Bot Autonomo (Cloud)", style="Title.TLabel").pack(pady=(10, 20), padx=20, anchor=tk.W)
-        
-        ttk.Label(scroll_frame, text="Questi parametri controllano il comportamento del bot che gira su GitHub Actions.", 
-                  style="Small.TLabel").pack(padx=20, pady=(0, 10), anchor=tk.W)
-
-        # ----- Parametri Scanner Cloud -----
-        f_params = ttk.LabelFrame(scroll_frame, text="Soglie e Logica Notifiche", padding=15)
-        f_params.pack(fill=tk.X, padx=20, pady=10)
-        
-        # Filtro Logic Mode
-        row_mode = ttk.Frame(f_params); row_mode.pack(fill=tk.X, pady=5)
-        ttk.Label(row_mode, text="Modalità Filtro Offerta:").pack(side=tk.LEFT, padx=(0,10))
-        self.var_tg_mode = tk.StringVar(value="OR")
-        ttk.Radiobutton(row_mode, text="OR (Basta un Gap)", variable=self.var_tg_mode, value="OR").pack(side=tk.LEFT, padx=5)
-        ttk.Radiobutton(row_mode, text="AND (Entrambi i Gap)", variable=self.var_tg_mode, value="AND").pack(side=tk.LEFT, padx=5)
-        ttk.Radiobutton(row_mode, text="Solo Diff €", variable=self.var_tg_mode, value="DIFF_ABS").pack(side=tk.LEFT, padx=5)
-        ttk.Radiobutton(row_mode, text="Solo Diff %", variable=self.var_tg_mode, value="DIFF_PCT").pack(side=tk.LEFT, padx=5)
-
-        row_th = ttk.Frame(f_params); row_th.pack(fill=tk.X, pady=5)
-        ttk.Label(row_th, text="Gap Minimo (€):").pack(side=tk.LEFT, padx=(0,5))
-        self.tg_diff_abs = ttk.Entry(row_th, width=6); self.tg_diff_abs.pack(side=tk.LEFT, padx=5)
-        ttk.Label(row_th, text="Gap Minimo (%):").pack(side=tk.LEFT, padx=(20,5))
-        self.tg_diff_pct = ttk.Entry(row_th, width=6); self.tg_diff_pct.pack(side=tk.LEFT, padx=5)
-
-        row_px = ttk.Frame(f_params); row_px.pack(fill=tk.X, pady=5)
-        ttk.Label(row_px, text="Prezzo Min (€):").pack(side=tk.LEFT, padx=(0,5))
-        self.tg_p_min = ttk.Entry(row_px, width=6); self.tg_p_min.pack(side=tk.LEFT, padx=5)
-        ttk.Label(row_px, text="Prezzo Max (€):").pack(side=tk.LEFT, padx=(20,5))
-        self.tg_p_max = ttk.Entry(row_px, width=6); self.tg_p_max.pack(side=tk.LEFT, padx=5)
-
-        # Shipping Tiers TG
-        f_ship = ttk.LabelFrame(scroll_frame, text="Tiers di Spedizione Stimata (Bot)", padding=15)
-        f_ship.pack(fill=tk.X, padx=20, pady=10)
-        row_s = ttk.Frame(f_ship); row_s.pack(fill=tk.X, pady=5)
-        ttk.Label(row_s, text="T1 (<20€):").pack(side=tk.LEFT)
-        self.tg_st1 = ttk.Entry(row_s, width=6); self.tg_st1.pack(side=tk.LEFT, padx=5)
-        ttk.Label(row_s, text="T2 (20-100€):").pack(side=tk.LEFT, padx=(15,0))
-        self.tg_st2 = ttk.Entry(row_s, width=6); self.tg_st2.pack(side=tk.LEFT, padx=5)
-        ttk.Label(row_s, text="T3 (>100€):").pack(side=tk.LEFT, padx=(15,0))
-        self.tg_st3 = ttk.Entry(row_s, width=6); self.tg_st3.pack(side=tk.LEFT, padx=5)
-
-        # Filtri Base
-        f_filters = ttk.LabelFrame(scroll_frame, text="Lingue e Filtri Extra", padding=15)
-        f_filters.pack(fill=tk.X, padx=20, pady=10)
-        
-        row_l = ttk.Frame(f_filters); row_l.pack(fill=tk.X, pady=5)
-        ttk.Label(row_l, text="Lingue:").pack(side=tk.LEFT, padx=5)
-        self.tg_lang_frame = ttk.Frame(row_l)
-        self.tg_lang_frame.pack(side=tk.LEFT)
-        self.tg_lang_vars = {}
-        ttk.Label(self.tg_lang_frame, text="Caricamento...").pack(side=tk.LEFT, padx=3)
-
-        row_chk = ttk.Frame(f_filters); row_chk.pack(fill=tk.X, pady=5)
-        self.tg_var_zero = tk.BooleanVar(value=False)
-        ttk.Checkbutton(row_chk, text="Pubblica SOLO offerte CardTrader Zero", variable=self.tg_var_zero).pack(side=tk.LEFT, padx=5)
-        self.tg_var_exc_grad = tk.BooleanVar(value=False)
-        ttk.Checkbutton(row_chk, text="Escludi Carte Gradate (PSA, BGS, ecc.)", variable=self.tg_var_exc_grad).pack(side=tk.LEFT, padx=20)
-        
-        # Tempistiche
-        f_time = ttk.LabelFrame(scroll_frame, text="Tempistiche e Delay", padding=15)
-        f_time.pack(fill=tk.X, padx=20, pady=10)
-        row_t = ttk.Frame(f_time); row_t.pack(fill=tk.X, pady=5)
-        ttk.Label(row_t, text="Pausa tra scansioni espansioni (sec):").pack(side=tk.LEFT)
-        self.tg_delay_exp = ttk.Entry(row_t, width=6); self.tg_delay_exp.pack(side=tk.LEFT, padx=5)
-        ttk.Label(row_t, text="Pausa tra ciclo globale (min):").pack(side=tk.LEFT, padx=(20,0))
-        self.tg_delay_cycle = ttk.Entry(row_t, width=6); self.tg_delay_cycle.pack(side=tk.LEFT, padx=5)
-
-        # Bottoni Azione
-        f_actions = ttk.Frame(scroll_frame)
-        f_actions.pack(fill=tk.X, padx=20, pady=20)
-        
-        ttk.Button(f_actions, text="💾 SALVA CONFIGURAZIONE SU FIREBASE", command=self.tg_save_settings, style="Accent.TButton").pack(side=tk.LEFT, padx=5)
-        ttk.Button(f_actions, text="🗑 PULISCI REGISTRO DEAL", command=self.tg_clear_history, style="Danger.TButton").pack(side=tk.RIGHT, padx=5)
-        ttk.Button(f_actions, text="🚀 FORZA SCANSIONE ORA (LOCALE)", command=self.tg_force_scan).pack(side=tk.RIGHT, padx=5)
-
-        # Inizializza dati al primo avvio
-        self.after(1000, self.tg_load_settings)
-
-    # ==========================================
-    # LOGICA TELEGRAM BOT
-    # ==========================================
-    def tg_load_settings(self):
-        threading.Thread(target=self._run_tg_load, daemon=True).start()
-
-    def _run_tg_load(self):
-        try:
-            doc = db_manager.db.collection("system").document("telegram_bot_settings").get()
-            if doc.exists:
-                cfg = doc.to_dict()
-                self.after(0, self._apply_tg_settings, cfg)
-                self.after(0, self.log, "Configurazione Telegram scaricata da Firestore.", "info")
-            else:
-                self.after(0, self.log, "Nessuna configurazione TG trovata su Firestore. Uso default.", "system")
-        except Exception as e:
-            self.after(0, self.log, f"Errore load configurazione TG: {e}", "error")
-
-    def _apply_tg_settings(self, cfg):
-        self._last_tg_cfg = cfg
-        self.var_tg_mode.set(cfg.get("filter_mode", "OR"))
-        
-        def set_entry(entry, val):
-            entry.delete(0, tk.END)
-            entry.insert(0, str(val))
-            
-        set_entry(self.tg_diff_abs, cfg.get("diff_abs_min", 2.0))
-        set_entry(self.tg_diff_pct, cfg.get("diff_pct_min", 25.0))
-        set_entry(self.tg_p_min, cfg.get("price_min", 1.0))
-        set_entry(self.tg_p_max, cfg.get("price_max", 1000.0))
-        set_entry(self.tg_st1, cfg.get("shipping_tier1", 3.6))
-        set_entry(self.tg_st2, cfg.get("shipping_tier2", 7.9))
-        set_entry(self.tg_st3, cfg.get("shipping_tier3", 16.6))
-        set_entry(self.tg_delay_exp, cfg.get("delay_between_expansions", 15))
-        set_entry(self.tg_delay_cycle, cfg.get("delay_between_cycles_mins", 60))
-        
-        self.tg_var_zero.set(cfg.get("zero_only", False))
-        self.tg_var_exc_grad.set(cfg.get("exclude_graded", True))
-        
-        active_langs = cfg.get("languages", ["en", "jp"])
-        for lang, var in self.tg_lang_vars.items():
-            var.set(lang in active_langs)
-
-    def tg_save_settings(self):
-        try:
-            cfg = {
-                "filter_mode": self.var_tg_mode.get(),
-                "diff_abs_min": float(self.tg_diff_abs.get()),
-                "diff_pct_min": float(self.tg_diff_pct.get()),
-                "price_min": float(self.tg_p_min.get()),
-                "price_max": float(self.tg_p_max.get()),
-                "shipping_tier1": float(self.tg_st1.get()),
-                "shipping_tier2": float(self.tg_st2.get()),
-                "shipping_tier3": float(self.tg_st3.get()),
-                "delay_between_expansions": int(self.tg_delay_exp.get()),
-                "delay_between_cycles_mins": int(self.tg_delay_cycle.get()),
-                "zero_only": self.tg_var_zero.get(),
-                "exclude_graded": self.tg_var_exc_grad.get(),
-                "languages": [l for l, v in self.tg_lang_vars.items() if v.get()]
-            }
-            threading.Thread(target=self._run_tg_save, args=(cfg,), daemon=True).start()
-        except ValueError:
-            messagebox.showerror("Errore", "Verifica che tutti i valori numerici siano corretti.")
-
-    def _run_tg_save(self, cfg):
-        try:
-            db_manager.db.collection("system").document("telegram_bot_settings").set(cfg)
-            self.after(0, self.log, "Configurazione Telegram SALVATA con successo su Firestore!", "deal")
-            self.after(0, lambda: messagebox.showinfo("Salvataggio", "Configurazione salvata con successo. Il bot cloud la leggerà al prossimo ciclo."))
-        except Exception as e:
-            self.after(0, self.log, f"Errore salvataggio config TG: {e}", "error")
-
-    def tg_clear_history(self):
-        if messagebox.askyesno("Conferma Pulizia", "Vuoi svuotare il registro dei deal pubblicati?\nIl bot potrebbe ripubblicare le stesse offerte."):
-            threading.Thread(target=self._run_clear_history, daemon=True).start()
-
-    def _run_clear_history(self):
-        try:
-            db_manager.clear_deal_registry()
-            self.after(0, self.log, "Registro Deal (Cronologia Telegram) svuotato!", "info")
-            self.after(0, lambda: messagebox.showinfo("Pulizia Completata", "Registro Deal svuotato."))
-        except Exception as e:
-            self.after(0, self.log, f"Errore pulizia registro: {e}", "error")
-
-    def tg_force_scan(self):
-        import subprocess
-        self.log("Avvio scansione forzata locale (crawler_service.py --once)...", "scan")
-        threading.Thread(target=lambda: subprocess.Popen([sys.executable, "crawler_service.py", "--once"]), daemon=True).start()
 
 if __name__ == "__main__":
-    app = MasterDashboard()
-    app.mainloop()
+    main()

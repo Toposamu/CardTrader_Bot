@@ -82,14 +82,19 @@ async def _safe_get(client: httpx.AsyncClient, url: str, params: dict = None, ma
 # FUNZIONI DI SCANSIONE                                                       #
 # --------------------------------------------------------------------------- #
 
-async def fetch_expansion_products(expansion_id: int) -> dict:
-    """Scarica tutti i prezzi in un colpo solo per un'espansione (`expansion_id`)."""
+async def fetch_expansion_products(expansion_or_bp_id: int, use_blueprint: bool = False) -> dict:
+    """Scarica i listing marketplace per espansione o (opzionale) singolo blueprint."""
     url = "https://api.cardtrader.com/api/v2/marketplace/products"
-    params = {"expansion_id": expansion_id}
-    
+    params = (
+        {"blueprint_id": expansion_or_bp_id}
+        if use_blueprint
+        else {"expansion_id": expansion_or_bp_id}
+    )
+
     async with httpx.AsyncClient() as client:
         try:
-            return await _safe_get(client, url, params=params)
+            data = await _safe_get(client, url, params=params)
+            return data if isinstance(data, dict) else {}
         except Exception:
             return {}
 
@@ -129,6 +134,76 @@ def _normalize_condition(cond: str) -> str:
     return c
 
 
+def _normalize_language(lang_raw: str) -> str:
+    """Normalizza i nomi delle lingue (es. English -> en) per compatibilità filtri."""
+    if not lang_raw:
+        return ""
+    l = lang_raw.lower().strip()
+    mapping = {
+        "english": "en",
+        "italian": "it",
+        "japanese": "jp",
+        "french": "fr",
+        "german": "de",
+        "spanish": "es",
+        "portuguese": "pt",
+        "korean": "kr",
+        "chinese": "zh",
+        "simplified chinese": "zh-cn",
+    }
+    return mapping.get(l, l)
+
+
+def _product_price_cents(product: dict) -> int:
+    """
+    Prezzo in centesimi dal listing marketplace.
+
+    L'API attuale espone il prezzo in `price.cents`; `price_cents` top-level
+    è spesso null/0 (formato legacy). Fallback all'intero price_cents se > 0.
+    """
+    if not isinstance(product, dict):
+        return 0
+    price_obj = product.get("price")
+    if isinstance(price_obj, dict):
+        cents = price_obj.get("cents")
+        if cents is not None:
+            try:
+                return int(cents)
+            except (TypeError, ValueError):
+                pass
+    legacy = product.get("price_cents")
+    if legacy is None:
+        return 0
+    try:
+        return int(legacy)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _extract_rarity(props: dict, bp_info: dict = None) -> str:
+    """Rarità da properties del prodotto o, in fallback, dal blueprint."""
+    props = props or {}
+    rarity = (
+        props.get("onepiece_rarity")
+        or props.get("pokemon_rarity")
+        or props.get("mtg_rarity")
+        or props.get("rarity")
+        or ""
+    )
+    if rarity:
+        return str(rarity).strip()
+    bp_info = bp_info or {}
+    bp_props = bp_info.get("fixed_properties") or {}
+    return str(
+        bp_props.get("onepiece_rarity")
+        or bp_props.get("pokemon_rarity")
+        or bp_props.get("mtg_rarity")
+        or bp_props.get("rarity")
+        or bp_info.get("rarity")
+        or ""
+    ).strip()
+
+
 def resolve_card_image_url(blueprint_or_deal) -> str:
     """
     Ricava l'URL immagine carta dai dati blueprint/deal già noti (niente endpoint dedicato,
@@ -162,25 +237,11 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
     norm_selected = ["NEAR MINT"]
     
     deals = []
-    rarity_allow = None
-    if selected_rarities:
-        rarity_allow = {str(r).strip().lower() for r in selected_rarities if str(r).strip()}
+    selected_lang_norm = [_normalize_language(l) for l in (selected_languages or []) if str(l).strip()]
+    rarity_needles = [str(r).strip().lower() for r in (selected_rarities or []) if str(r).strip()]
     
     for blueprint_id_str, products in prices_data.items():
         bp_info = blueprints_map.get(blueprint_id_str, {}) or {}
-        bp_props = bp_info.get("fixed_properties") or {}
-        bp_rarity = (
-            bp_props.get("onepiece_rarity")
-            or bp_props.get("pokemon_rarity")
-            or bp_props.get("mtg_rarity")
-            or bp_props.get("rarity")
-            or bp_info.get("rarity")
-            or ""
-        )
-        if rarity_allow:
-            if str(bp_rarity).strip().lower() not in rarity_allow:
-                continue
-
         lang_items = {}
         
         for product in products:
@@ -209,20 +270,34 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
                 or props.get('language')
                 or ''
             )
-            lang = raw_lang.lower() if raw_lang else ''
+            lang = _normalize_language(raw_lang)
             if not lang:
                 continue
-            if selected_languages and lang not in [l.lower() for l in selected_languages]:
+            if selected_lang_norm and lang not in selected_lang_norm:
+                continue
+
+            # Rarity filter (prodotto + fallback blueprint; match flessibile)
+            rarity = _extract_rarity(props, bp_info)
+            if rarity_needles and rarity:
+                rarity_l = rarity.lower()
+                if not any(needle in rarity_l or rarity_l in needle for needle in rarity_needles):
+                    continue
+
+            # Graded early-out on listing (top-level graded flag from API)
+            if exclude_graded and product.get('graded', False):
                 continue
                 
-            # Price conversion + tiered shipping for non-Hub
-            price = product.get('price_cents', 0) / 100.0
+            # Price: API attuale → price.cents (price_cents top-level spesso 0/null)
+            price_cents = _product_price_cents(product)
+            if price_cents <= 0:
+                continue
+            price = price_cents / 100.0
             if not can_sell_via_hub:
                 price += _get_shipping_cost(price, shipping_t1, shipping_t2, shipping_t3)
                 
             lang_items.setdefault(lang, []).append({
                 "landed": price,
-                "base": product.get('price_cents', 0) / 100.0,
+                "base": price_cents / 100.0,
                 "product": product
             })
             
@@ -301,11 +376,14 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
             product_id = cheapest_product['id']
             
             # Blueprint info extraction
-            bp_info = blueprints_map.get(blueprint_id_str) or {}
-            card_name = bp_info.get("name") or "Unknown"
+            card_name = bp_info.get("name") or cheapest_product.get("name_en") or "Unknown"
             
             props_bp = bp_info.get("fixed_properties") or {}
-            card_number = props_bp.get("collector_number") or ""
+            card_number = (
+                props_bp.get("collector_number")
+                or (cheapest_product.get("properties_hash") or {}).get("collector_number")
+                or ""
+            )
             
             img_url = resolve_card_image_url(bp_info)
             
@@ -315,7 +393,9 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
                 
                 # Fetch original IDs for archive
                 game_id = bp_info.get("game_id", 0)
-                expansion_id = bp_info.get("expansion_id", 0)
+                expansion_id = bp_info.get("expansion_id", 0) or (
+                    (cheapest_product.get("expansion") or {}).get("id") or 0
+                )
 
                 deals.append({
                     "blueprint_id": blueprint_id_str,
@@ -435,12 +515,18 @@ def collect_all_prices(prices_data: dict, blueprints_map: dict) -> list:
                 continue
             
             # Lingua (supporto sia One Piece che altri giochi)
-            raw_lang = props.get('onepiece_language') or props.get('mtg_language') or props.get('language') or ''
-            lang = raw_lang.lower().strip() if raw_lang else ''
+            raw_lang = (
+                props.get('onepiece_language')
+                or props.get('mtg_language')
+                or props.get('pokemon_language')
+                or props.get('language')
+                or ''
+            )
+            lang = _normalize_language(raw_lang)
             if not lang:
                 continue
             
-            price_cents = product.get('price_cents', 0)
+            price_cents = _product_price_cents(product)
             if price_cents <= 0:
                 continue
             

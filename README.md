@@ -33,13 +33,11 @@ Lo script crea `.venv`, installa `requirements.txt` e avvia **`master_dashboard.
 
 Al lancio scegli il gioco (**One Piece** attivo; Pokémon e Magic predisposti). `admin_console.py` / `test_console.py` sono alias deprecati verso la stessa UI.
 
-```bat
-.venv\Scripts\python.exe crawler_service.py --once
-```
+Flusso: apri l’app → imposta i filtri in **Ricerca** → avvia ricerca manuale → vedi i risultati. Niente crawler né job in background.
 
 ## Note
 
 - Telegram è stato rimosso: i deal restano nei log / nella UI.
-- Nessun cron automatico: se esiste un workflow GitHub Actions, è solo **manuale** (`workflow_dispatch`).
+- Nessuna automazione remota / GitHub Actions crawler.
 - Packaging: PyInstaller **onedir** (cartella con exe + `_internal`).
 - Rate limit CardTrader client invariati (~190/10s + semaphore + gestione 429).

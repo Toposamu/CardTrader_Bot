@@ -65,7 +65,7 @@ Cardmarket lato pubblico: URL tipici tipo
 
 1. Prima di qualsiasi feature: in una sessione manuale, dump `/blueprints/export` per un’espansione OP e misurare % di blueprint con `card_market_ids` non vuoto.
 2. Se copertura alta: eventuale confronto sniper = CT `p1` vs MKM “From/Trend” **solo** dove esiste ID; mai solo collector number.
-3. Non basare il crawler su scraping MKM.
+3. Non basare la ricerca locale su scraping MKM.
 4. Allineare eventuale persistenza futura a `card_market_ids` (array) oltre a `fixed_properties.cardmarket_id`.
 
 ## Fuori scope (esplicitamente)

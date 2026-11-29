@@ -44,7 +44,7 @@ SUPPORTED_GAMES = [
         "id": 15,
         "name": "One Piece",
         "enabled": True,
-        "blurb": "TCG attivo — catalogo, ricerca sniper, crawler",
+        "blurb": "TCG attivo — catalogo e ricerca manuale",
     },
     {
         "id": None,
@@ -153,7 +153,6 @@ class MasterDashboard(tk.Tk):
         self.configure(bg="#1E1E2E")
         
         # Variabili di stato globali
-        self.server_is_running = False
         self.active_section = None
         
         self._setup_styles()
@@ -315,27 +314,21 @@ class MasterDashboard(tk.Tk):
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
         canvas.bind_all("<MouseWheel>", lambda e: canvas.yview_scroll(int(-1*(e.delta/120)), "units"))
 
-        ttk.Label(scroll_frame, text="⚡ Pannello di Controllo Principale", style="Title.TLabel").pack(pady=(10, 20), anchor=tk.W)
+        ttk.Label(scroll_frame, text="⚡ Pannello principale", style="Title.TLabel").pack(pady=(10, 20), anchor=tk.W)
 
-        # ----- Stato Server (Master Switch) -----
-        f_status = ttk.LabelFrame(scroll_frame, text="Stato Crawler Server (GitHub Action)", padding=15)
-        f_status.pack(fill=tk.X, pady=10)
-
-        row_status = ttk.Frame(f_status)
-        row_status.pack(fill=tk.X)
-        self.lbl_server_status = ttk.Label(row_status, text="Stato: In caricamento...", style="Status.TLabel")
-        self.lbl_server_status.pack(side=tk.LEFT, padx=5)
-        self.btn_toggle_server = ttk.Button(row_status, text="...", command=self.toggle_server, style="Accent.TButton")
-        self.btn_toggle_server.pack(side=tk.RIGHT, padx=5)
-        
-        ttk.Button(row_status, text="🚀 AVVIA ORA (REMOTO)", command=self.force_remote_scan).pack(side=tk.RIGHT, padx=5)
-
-        row_info = ttk.Frame(f_status)
-        row_info.pack(fill=tk.X, pady=(10, 0))
-        self.lbl_last_run = ttk.Label(row_info, text="Ultimo Controllo: ---", style="Small.TLabel")
-        self.lbl_last_run.pack(side=tk.LEFT, padx=5)
-        self.lbl_live_status = ttk.Label(row_info, text="⏸ In attesa...", style="Small.TLabel")
-        self.lbl_live_status.pack(side=tk.RIGHT, padx=5)
+        f_info = ttk.LabelFrame(scroll_frame, text="Modalità manuale", padding=15)
+        f_info.pack(fill=tk.X, pady=10)
+        ttk.Label(
+            f_info,
+            text=(
+                "Nessuna scansione in background.\n"
+                "1) Apri Catalogo se serve aggiornare le espansioni\n"
+                "2) Vai su Ricerca, imposta i filtri, seleziona le espansioni\n"
+                "3) Premi AVVIA RICERCA — i risultati compaiono qui in app"
+            ),
+            style="Small.TLabel",
+            justify=tk.LEFT,
+        ).pack(anchor=tk.W)
 
         # ----- Quota operazioni locali -----
         f_quota = ttk.LabelFrame(scroll_frame, text="Utilizzo Quota Locale", padding=15)
@@ -349,56 +342,11 @@ class MasterDashboard(tk.Tk):
         self.lbl_writes.pack(side=tk.LEFT, padx=30)
         ttk.Button(row_q, text="🔄 Aggiorna Quota", command=self.refresh_quota).pack(side=tk.RIGHT, padx=5)
 
-        # Avvio automatismi dashboard
-        self.after(500, self.status_refresh_loop)
         self.after(800, self.refresh_quota)
-        self.after(1000, self._start_log_listener)
 
     # ==========================================
     # LOGICA DASHBOARD
     # ==========================================
-    def status_refresh_loop(self):
-        threading.Thread(target=self._refresh_status_thread, daemon=True).start()
-        self.after(30000, self.status_refresh_loop)
-
-    def _refresh_status_thread(self):
-        status = db_manager.get_server_status()
-        self.after(0, self._update_status_ui, status)
-
-    def _update_status_ui(self, is_running):
-        self.server_is_running = is_running
-        if is_running:
-            self.lbl_server_status.config(text="● ONLINE (Attivo su GitHub)", foreground="#A6E3A1")
-            self.btn_toggle_server.config(text="SPEGNI CRAWLER", style="Danger.TButton")
-        else:
-            self.lbl_server_status.config(text="● OFFLINE", foreground="#F38BA8")
-            self.btn_toggle_server.config(text="ACCENDI CRAWLER", style="Accent.TButton")
-
-    def toggle_server(self):
-        new_status = not self.server_is_running
-        self.log(f"Impostazione Master Switch: {'ON' if new_status else 'OFF'}...", "system")
-        threading.Thread(target=self._set_status_thread, args=(new_status,), daemon=True).start()
-
-    def _set_status_thread(self, status):
-        db_manager.set_server_status(status)
-        self.after(0, self._update_status_ui, status)
-        msg = f"Master Switch {'AVVIATO ✅' if status else 'FERMATO 🛑'}"
-        self.after(0, self.log, msg, "info")
-
-    def force_remote_scan(self):
-        if not messagebox.askyesno("Conferma", "Vuoi forzare un ciclo di scansione immediato su GitHub?\n(Il crawler partirà entro 1-2 minuti se è acceso)"):
-            return
-        
-        self.log("Invio comando di scansione remota...", "system")
-        threading.Thread(target=self._run_force_remote_thread, daemon=True).start()
-
-    def _run_force_remote_thread(self):
-        try:
-            db_manager.set_force_run(True)
-            self.after(0, self.log, "🚀 Comando inviato! Il crawler si attiverà a breve.", "deal")
-        except Exception as e:
-            self.after(0, self.log, f"❌ Errore invio comando: {e}", "error")
-
     def refresh_quota(self):
         threading.Thread(target=self._fetch_quota, daemon=True).start()
 
@@ -413,33 +361,6 @@ class MasterDashboard(tk.Tk):
         w_color = "#EF5350" if w > 16000 else "#CDD6F4"
         self.lbl_reads.config(text=f"Letture: {r}/50.000", foreground=r_color)
         self.lbl_writes.config(text=f"Scritture: {w}/20.000", foreground=w_color)
-
-    def _start_log_listener(self):
-        def on_status_change(doc_snapshot, changes, read_time):
-            if not doc_snapshot: return
-            data = doc_snapshot[0].to_dict()
-            msg = data.get("current_msg", "")
-            status = data.get("current_status", "idle")
-            icon = "🟢" if status == "running" else "⏸ " if status == "idle" else "⚪"
-            lr = data.get("last_run")
-            
-            def update_ui():
-                self.lbl_live_status.config(text=f"{icon} {msg}" if msg else f"{icon} In attesa...")
-                if lr:
-                    dt = lr if isinstance(lr, datetime) else datetime.fromtimestamp(lr.timestamp())
-                    self.lbl_last_run.config(text=f"Ultimo: {dt.strftime('%d/%m %H:%M:%S')}")
-                if msg and hasattr(self, '_last_live_msg') and msg != self._last_live_msg:
-                    log_type = "scan" if "Scansione" in msg else ("deal" if "SNIPER" in msg else "info")
-                    self.log(msg, log_type)
-                self._last_live_msg = msg
-            self.after(0, update_ui)
-
-        self._last_live_msg = ""
-        try:
-            db_manager.status_ref.on_snapshot(on_status_change)
-            self.log("Listener stato locale attivato.", "info")
-        except Exception as e:
-            self.log(f"Errore listener: {e}", "error")
 
     def _init_catalogo_section(self):
         frame = tk.Frame(self.main_area, bg="#1E1E2E")

@@ -830,7 +830,11 @@ class MasterDashboard(tk.Tk):
         ttk.Label(self.search_lang_frame, text="Caricamento...").pack(side=tk.LEFT, padx=3)
             
         self.var_zero = tk.BooleanVar(value=self.config_data.get("zero_only", False))
-        ttk.Checkbutton(r1, text="Solo CT Zero", variable=self.var_zero).pack(side=tk.LEFT, padx=15)
+        ttk.Checkbutton(
+            r1,
+            text="Solo CardTrader Zero (hub, no sped. stimata)",
+            variable=self.var_zero,
+        ).pack(side=tk.LEFT, padx=15)
         self.var_exc_grad = tk.BooleanVar(value=self.config_data.get("exclude_graded", False))
         ttk.Checkbutton(r1, text="No Gradate", variable=self.var_exc_grad).pack(side=tk.LEFT, padx=5)
 

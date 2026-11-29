@@ -70,8 +70,9 @@ set "EXIT_CODE=%ERRORLEVEL%"
 if not "%EXIT_CODE%"=="0" (
     echo.
     echo [ERRORE] L'applicazione e' terminata con codice %EXIT_CODE%.
-    echo Controlla .env ^(CARDTRADER_API_KEY^) e le credenziali Firebase.
+    echo Controlla .env ^(CARDTRADER_API_KEY^). I dati locali sono in data\.
     pause
 )
+
 
 endlocal & exit /b %EXIT_CODE%

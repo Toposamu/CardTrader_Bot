@@ -8,7 +8,7 @@ oppure:
   pyinstaller --noconfirm CardTrader_Sniper.spec
 
 Output: dist\\CardTrader_Sniper\\CardTrader_Sniper.exe
-Accanto all'exe l'utente mette .env e credentials\\firebase_key.json.
+Accanto all'exe l'utente mette .env; i dati vanno in data\\cardtrader.db.
 """
 
 from PyInstaller.utils.hooks import collect_all
@@ -27,17 +27,10 @@ hiddenimports = [
     "dotenv",
     "httpx",
     "certifi",
+    "sqlite3",
 ]
 
-# Firebase / gRPC / Google auth: raccogli moduli e dati (certificati, ecc.)
 for pkg in (
-    "firebase_admin",
-    "google.cloud.firestore",
-    "google.cloud.storage",
-    "google.auth",
-    "google.api_core",
-    "google.protobuf",
-    "grpc",
     "httpx",
     "certifi",
     "httpcore",
@@ -49,7 +42,6 @@ for pkg in (
         binaries += pkg_binaries
         hiddenimports += pkg_hidden
     except Exception:
-        # Pacchetto opzionale / non installato in ambiente di analisi
         pass
 
 # JSON espansioni di seed (copiato anche da build_windows.bat nella cartella dist)
@@ -67,6 +59,10 @@ a = Analysis(
     excludes=[
         "telegram",
         "telebot",
+        "firebase_admin",
+        "google.cloud.firestore",
+        "google.cloud.storage",
+        "grpc",
         "matplotlib",
         "numpy",
         "pandas",

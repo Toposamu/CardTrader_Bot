@@ -132,8 +132,8 @@ class AdminConsole(tk.Tk):
         self.lbl_last_catalog = ttk.Label(row_db, text="Ultimo Agg. Database: ---", style="Small.TLabel", foreground="#F9E2AF")
         self.lbl_last_catalog.pack(side=tk.LEFT, padx=5)
 
-        # ----- Quota Firebase -----
-        f_quota = ttk.LabelFrame(parent, text="Firebase Quota", padding=8)
+        # ----- Quota operazioni locali -----
+        f_quota = ttk.LabelFrame(parent, text="Quota Locale", padding=8)
         f_quota.pack(fill=tk.X, padx=5, pady=5)
 
         row_q = ttk.Frame(f_quota)
@@ -520,7 +520,7 @@ class AdminConsole(tk.Tk):
         _set(self.entry_gap_euro, s.get("min_gap_euro", 100))
         self.var_use_visibility.set(s.get("use_visibility_filter", True))
 
-        self.log("Impostazioni caricate da Firestore.", "info")
+        self.log("Impostazioni caricate dal DB locale.", "info")
 
     def save_settings(self):
         try:
@@ -554,7 +554,7 @@ class AdminConsole(tk.Tk):
                 }
             }
             threading.Thread(target=db_manager.set_crawler_settings, args=(settings,), daemon=True).start()
-            self.log("💾 Configurazione salvata su Firebase!", "info")
+            self.log("💾 Configurazione salvata in locale!", "info")
         except ValueError as e:
             messagebox.showerror("Errore", f"Verifica i campi: {e}")
 
@@ -622,7 +622,7 @@ class AdminConsole(tk.Tk):
             expansions = db_manager.get_active_expansions(game_id, only_visible=use_visibility)
             if not expansions:
                 msg = "Nessuna espansione VISIBILE trovata! Controlla la Console Test." if use_visibility \
-                      else "Nessuna espansione SINCRONIZZATA trovata su Firestore. Esegui 'Aggiorna Database' nella Console Test?"
+                      else "Nessuna espansione SINCRONIZZATA nel DB locale. Esegui 'Aggiorna Database' nella Console Test?"
                 self.after(0, self.log, f"❌ {msg}", "error")
                 self.after(0, lambda: self.btn_force_run.config(state=tk.NORMAL))
                 return

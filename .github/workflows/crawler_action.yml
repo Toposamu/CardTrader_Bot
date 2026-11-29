@@ -1,6 +1,7 @@
 name: CardTrader Sniper Bot Crawler
 
 # Solo avvio manuale — nessun schedule (preferenza: manual-only launch)
+# Nota: con DB locale USB, questo job usa un SQLite efimero sul runner (smoke test).
 on:
   workflow_dispatch:
 
@@ -26,5 +27,4 @@ jobs:
     - name: Run Crawler
       env:
         CARDTRADER_API_KEY: ${{ secrets.CARDTRADER_API_KEY }}
-        FIREBASE_CREDENTIALS_JSON: ${{ secrets.FIREBASE_CREDENTIALS_JSON }}
       run: python crawler_service.py --once

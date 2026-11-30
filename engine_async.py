@@ -334,6 +334,10 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
 
     split_variants=True (Pokémon): raggruppa per lingua + pokemon_reverse + first_edition
     così i prezzi reverse non si mescolano con i non-reverse.
+
+    price1/price2 nel deal = prezzi di listino CT (base), allineati al sito.
+    La spedizione tier (non-Zero) pesa solo sul ranking landed interno e su
+    price1_landed/price2_landed — non gonfia Min/P2 né crea gap finti = T1.
     """
     # Force condition to Near Mint
     norm_selected = ["NEAR MINT"]
@@ -393,14 +397,17 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
             price_cents = _product_price_cents(product)
             if price_cents <= 0:
                 continue
-            price = price_cents / 100.0
+            base = price_cents / 100.0
+            # Landed = listing + tier spedizione solo se NON CT Zero (confronto fair Zero vs seller).
+            # Min/P2 in UI devono restare il prezzo di listino (base), non landed.
+            landed = base
             if not can_sell_via_hub:
-                price += _get_shipping_cost(price, shipping_t1, shipping_t2, shipping_t3)
+                landed = base + _get_shipping_cost(base, shipping_t1, shipping_t2, shipping_t3)
 
             group_key = _price_group_key(lang, props, split_variants)
             group_items.setdefault(group_key, []).append({
-                "landed": price,
-                "base": price_cents / 100.0,
+                "landed": landed,
+                "base": base,
                 "product": product,
                 "lang": lang,
                 "is_reverse": is_reverse,
@@ -412,7 +419,7 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
             if len(items) < 2:
                 continue
                 
-            # Sort ascending by landed price
+            # Ordina per landed (costo reale d'acquisto), ma esponi sempre i listini (base).
             sorted_items = sorted(items, key=lambda x: x['landed'])
             
             p1_pos = -1
@@ -428,8 +435,8 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
                 continue # Nessuna carta valida trovata per p1
                 
             item1 = sorted_items[p1_pos]
-            price1 = item1['landed']
-            price1_base = item1['base']
+            price1 = item1['base']          # Min UI = listino CT
+            price1_landed = item1['landed']
             cheapest_product = item1['product']
             lang = item1['lang']
             is_reverse = item1['is_reverse']
@@ -437,7 +444,7 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
             
             # 2. Trova il Prezzo 2 (diverso venditore)
             price2 = None
-            price2_base = None
+            price2_landed = None
             deal_discarded = False
             
             for i in range(p1_pos + 1, len(sorted_items)):
@@ -453,34 +460,37 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
                     deal_discarded = True
                     break
                     
-                candidate = item2['landed']
                 candidate_base = item2['base']
+                candidate_landed = item2['landed']
                 
-                # --- OUTLIER FILTER ---
+                # --- OUTLIER FILTER (su listino, allineato al sito CT) ---
                 if len(sorted_items) >= 3:
-                    median = sorted_items[len(sorted_items) // 2]['landed']
-                    # Allowed jump: 5x median OR reasonably close to the previous listing
-                    if candidate > median * 5 and candidate > price1 * 3:
+                    median_base = sorted(
+                        (x['base'] for x in sorted_items),
+                    )
+                    median = median_base[len(median_base) // 2]
+                    if candidate_base > median * 5 and candidate_base > price1 * 3:
                         continue # Skip troll listing
                 
-                price2 = candidate
-                price2_base = candidate_base
+                price2 = candidate_base
+                price2_landed = candidate_landed
                 break
                 
             if deal_discarded or price2 is None:
                 continue
             
-            # --- NUOVA LOGICA: Filtro Prezzo Base ---
-            # Evitiamo deal "artificiali" dove price1 è più economico solo per la spedizione,
-            # ma ha un costo base più alto della concorrenza (es. Zoro 1.09 vs 0.19).
-            if price1_base > price2_base:
+            # Evita deal artificiali da sola spedizione:
+            # - P1 listino più alto di P2 (Zero "caro" vs seller "cheap"+ship)
+            # - gap listino assente/rumore mentre il gap landed è solo T1/T2/T3
+            if price1 > price2:
                 continue
             
             diff_abs = price2 - price1
             diff_pct = (diff_abs / price1) * 100 if price1 != 0 else 0
             
-            # Minimum deal verification
-            if diff_abs < 0.05: continue # Ignore sub-cent noise
+            # Minimum deal verification sul listino (non sul landed)
+            if diff_abs < 0.05:
+                continue
             
             product_id = cheapest_product['id']
             
@@ -499,7 +509,7 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
             if not isinstance(cm_ids, list):
                 cm_ids = [cm_ids] if cm_ids else []
             
-            # Final threshold check
+            # Final threshold check sui listini (Min/P2 come sul sito)
             if (price1 >= min_price and price2 <= max_price and 
                 diff_abs >= min_diff and diff_pct >= min_diff_pct):
                 
@@ -524,6 +534,8 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
                     "first_edition": bool(is_first_edition),
                     "price1": round(price1, 2),
                     "price2": round(price2, 2),
+                    "price1_landed": round(price1_landed, 2),
+                    "price2_landed": round(price2_landed, 2),
                     "diff_abs": round(diff_abs, 2),
                     "diff_pct": round(diff_pct, 2),
                     "url": f"https://www.cardtrader.com/cards/{blueprint_id_str}?product_id={product_id}",

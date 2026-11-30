@@ -970,8 +970,8 @@ class MasterDashboard(tk.Tk):
         self.tree.heading("blueprint", text="Blueprint", command=lambda: self.sort_column("blueprint", False))
         self.tree.heading("card_name", text="Nome Carta", command=lambda: self.sort_column("card_name", False))
         self.tree.heading("lang", text="Lang", command=lambda: self.sort_column("lang", False))
-        self.tree.heading("price1", text="Min (€)", command=lambda: self.sort_column("price1", False))
-        self.tree.heading("price2", text="2° Prezzo", command=lambda: self.sort_column("price2", False))
+        self.tree.heading("price1", text="Min listino (€)", command=lambda: self.sort_column("price1", False))
+        self.tree.heading("price2", text="P2 listino (€)", command=lambda: self.sort_column("price2", False))
         self.tree.heading("diff_abs", text="Diff (€)", command=lambda: self.sort_column("diff_abs", False))
         self.tree.heading("diff_pct", text="Conv (%)", command=lambda: self.sort_column("diff_pct", False))
         

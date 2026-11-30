@@ -553,20 +553,71 @@ class MasterDashboard(tk.Tk):
         )
 
     def _render_filter_checkboxes(self, parent, values, saved, var_dict_attr, spare_slots=2):
-        """Checkbox dinamiche + slot vuoti predisposti per nuove voci API."""
+        """Checkbox dinamiche a flusso: wrap + scroll verticale nello spazio disponibile."""
         for widget in parent.winfo_children():
             widget.destroy()
         var_dict = {}
         setattr(self, var_dict_attr, var_dict)
+
+        outer = ttk.Frame(parent)
+        outer.pack(fill=tk.BOTH, expand=True)
+
+        canvas = tk.Canvas(outer, highlightthickness=0, bg="#1E1E2E", height=56)
+        vscroll = ttk.Scrollbar(outer, orient=tk.VERTICAL, command=canvas.yview)
+        canvas.configure(yscrollcommand=vscroll.set)
+        vscroll.pack(side=tk.RIGHT, fill=tk.Y)
+        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        flow = ttk.Frame(canvas)
+        window_id = canvas.create_window((0, 0), window=flow, anchor="nw")
+
+        chips = []
         for val in values:
             default_on = (val in saved) if saved else True
             var = tk.BooleanVar(value=default_on)
             var_dict[val] = var
-            short = val if len(val) <= 8 else (val[:6] + "…")
-            ttk.Checkbutton(parent, text=short, variable=var).pack(side=tk.LEFT, padx=2)
-        # Predisposizione grafica per 1–2 opzioni future
+            # Etichetta leggibile (niente troncamento a 6 char che rendeva inutili le rarità)
+            label = val if len(val) <= 22 else (val[:20] + "…")
+            btn = ttk.Checkbutton(flow, text=label, variable=var)
+            chips.append(btn)
         for _ in range(spare_slots):
-            ttk.Label(parent, text="·", foreground="#585B70").pack(side=tk.LEFT, padx=4)
+            chips.append(ttk.Label(flow, text="·", foreground="#585B70"))
+
+        def _reflow(_event=None):
+            width = max(int(canvas.winfo_width()), 120)
+            canvas.itemconfigure(window_id, width=width)
+            x = y = row_h = 0
+            pad_x, pad_y = 4, 2
+            for chip in chips:
+                chip.update_idletasks()
+                w = chip.winfo_reqwidth()
+                h = chip.winfo_reqheight()
+                if x > 0 and x + w + pad_x > width:
+                    x = 0
+                    y += row_h + pad_y
+                    row_h = 0
+                chip.place(x=x, y=y)
+                x += w + pad_x
+                row_h = max(row_h, h)
+            total_h = y + row_h + 2
+            flow.configure(width=width, height=max(total_h, 1))
+            canvas.configure(scrollregion=(0, 0, width, total_h))
+            # Altezza canvas: usa lo spazio, con scroll se serve
+            max_h = 96
+            canvas.configure(height=min(max(total_h, 28), max_h))
+
+        flow.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", _reflow)
+
+        def _on_mousewheel(event):
+            delta = -1 if event.delta > 0 else 1
+            if hasattr(event, "num") and event.num in (4, 5):
+                delta = -1 if event.num == 4 else 1
+            canvas.yview_scroll(delta, "units")
+
+        canvas.bind("<Enter>", lambda e: canvas.bind_all("<MouseWheel>", _on_mousewheel))
+        canvas.bind("<Leave>", lambda e: canvas.unbind_all("<MouseWheel>"))
+        parent.after(10, _reflow)
 
     def _render_languages(self, lang_list):
         if not hasattr(self, "search_lang_frame"):
@@ -887,19 +938,22 @@ class MasterDashboard(tk.Tk):
         self.search_lang_vars = {}
         ttk.Label(self.search_lang_frame, text="Caricamento...").pack(side=tk.LEFT, padx=3)
             
-        self.var_zero = tk.BooleanVar(value=self.config_data.get("zero_only", False))
+        self.var_zero = tk.BooleanVar(value=bool(self.config_data.get("zero_only", False)))
         ttk.Checkbutton(
             r1,
             text="Solo CardTrader Zero",
             variable=self.var_zero,
+            onvalue=True,
+            offvalue=False,
         ).pack(side=tk.LEFT, padx=12)
         self.var_exc_grad = tk.BooleanVar(value=self.config_data.get("exclude_graded", False))
         ttk.Checkbutton(r1, text="No Gradate", variable=self.var_exc_grad).pack(side=tk.LEFT, padx=5)
 
-        r2 = ttk.Frame(param_frame); r2.pack(fill=tk.X, pady=3)
-        ttk.Label(r2, text="Rarità:").pack(side=tk.LEFT, padx=2)
+        r2 = ttk.Frame(param_frame)
+        r2.pack(fill=tk.BOTH, expand=False, pady=3)
+        ttk.Label(r2, text="Rarità:").pack(side=tk.LEFT, padx=2, anchor="n", pady=4)
         self.search_rarity_frame = ttk.Frame(r2)
-        self.search_rarity_frame.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.search_rarity_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         self.search_rarity_vars = {}
         ttk.Label(self.search_rarity_frame, text="Caricamento...").pack(side=tk.LEFT, padx=3)
 
@@ -1092,11 +1146,16 @@ class MasterDashboard(tk.Tk):
             self.tree.delete(item)
         self.deals_metadata.clear()
         self.current_selected_deal = None
-        self.log(f"Avvio ricerca su {len(exp_ids)} espansioni...", "scan")
+        zero_only = bool(self.var_zero.get())
+        self.log(
+            f"Avvio ricerca su {len(exp_ids)} espansioni"
+            f"{' · Solo CT Zero' if zero_only else ''}...",
+            "scan",
+        )
 
         threading.Thread(target=self._run_async_fetch_multi, args=(
             exp_ids, langs, rarities, p_min, p_max, d_min, dp_min, 
-            self.var_zero.get(), self.var_exc_grad.get(), t1, t2, t3,
+            zero_only, self.var_exc_grad.get(), t1, t2, t3,
             reverse_mode, first_edition_mode,
         ), daemon=True).start()
 

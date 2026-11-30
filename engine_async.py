@@ -216,6 +216,21 @@ def _as_bool(val) -> bool:
     return s in ("1", "true", "yes", "y")
 
 
+def _is_ct_zero(user_or_product) -> bool:
+    """
+    True se il listing è acquistabile via CardTrader Zero.
+
+    Docs API: `user.can_sell_via_hub` = "You can purchase this Product via CardTrader Zero".
+    Non usare `can_sell_sealed_with_ct_zero` (solo sealed) né user_type.
+    """
+    if not isinstance(user_or_product, dict):
+        return False
+    user = user_or_product.get("user") if "user" in user_or_product else user_or_product
+    if not isinstance(user, dict):
+        return False
+    return _as_bool(user.get("can_sell_via_hub"))
+
+
 def _listing_language(props: dict) -> str:
     props = props or {}
     raw = (
@@ -341,6 +356,7 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
     """
     # Force condition to Near Mint
     norm_selected = ["NEAR MINT"]
+    only_zero = _as_bool(only_zero)
     
     deals = []
     selected_lang_norm = [_normalize_language(l) for l in (selected_languages or []) if str(l).strip()]
@@ -359,13 +375,13 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
             if norm_selected and condition not in norm_selected:
                 continue
                 
-            # CardTrader Zero filter
+            # CardTrader Zero: solo listing davvero acquistabili via hub/Zero
             user_info = product.get('user') or {}
-            if user_info.get('on_vacation', False):
+            if _as_bool(user_info.get('on_vacation')):
                 continue
 
-            can_sell_via_hub = user_info.get('can_sell_via_hub', False)
-            if only_zero and not can_sell_via_hub:
+            is_zero = _is_ct_zero(user_info)
+            if only_zero and not is_zero:
                 continue
                 
             # Language filter
@@ -401,7 +417,7 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
             # Landed = listing + tier spedizione solo se NON CT Zero (confronto fair Zero vs seller).
             # Min/P2 in UI devono restare il prezzo di listino (base), non landed.
             landed = base
-            if not can_sell_via_hub:
+            if not is_zero:
                 landed = base + _get_shipping_cost(base, shipping_t1, shipping_t2, shipping_t3)
 
             group_key = _price_group_key(lang, props, split_variants)
@@ -412,6 +428,7 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
                 "lang": lang,
                 "is_reverse": is_reverse,
                 "is_first_edition": is_first_edition,
+                "is_zero": is_zero,
             })
             
         # Deal detection per gruppo (lingua ± varianti Pokémon)
@@ -423,10 +440,12 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
             sorted_items = sorted(items, key=lambda x: x['landed'])
             
             p1_pos = -1
-            # 1. Trova il Prezzo 1 (deve rispettare exclude_graded)
+            # 1. Trova il Prezzo 1 (NM, non gradato; se Solo Zero → solo listing Zero)
             for i, item in enumerate(sorted_items):
                 prod = item['product']
                 if exclude_graded and prod.get('graded', False):
+                    continue
+                if only_zero and not item.get('is_zero'):
                     continue
                 p1_pos = i
                 break
@@ -435,6 +454,9 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
                 continue # Nessuna carta valida trovata per p1
                 
             item1 = sorted_items[p1_pos]
+            # Cintura di sicurezza: Min non può essere un non-Zero se Solo Zero è attivo
+            if only_zero and not item1.get('is_zero'):
+                continue
             price1 = item1['base']          # Min UI = listino CT
             price1_landed = item1['landed']
             cheapest_product = item1['product']
@@ -442,7 +464,7 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
             is_reverse = item1['is_reverse']
             is_first_edition = item1['is_first_edition']
             
-            # 2. Trova il Prezzo 2 (diverso venditore)
+            # 2. Trova il Prezzo 2 (diverso venditore; stesso vincolo Zero se attivo)
             price2 = None
             price2_landed = None
             deal_discarded = False
@@ -453,6 +475,9 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
                 
                 # Deve essere un venditore diverso
                 if prod2['user']['id'] == cheapest_product['user']['id']:
+                    continue
+
+                if only_zero and not item2.get('is_zero'):
                     continue
                     
                 # Se è gradata e exclude_graded=True -> scartiamo l'intero affare
@@ -471,6 +496,10 @@ def analyze_products(prices_data: dict, blueprints_map: dict, selected_languages
                     median = median_base[len(median_base) // 2]
                     if candidate_base > median * 5 and candidate_base > price1 * 3:
                         continue # Skip troll listing
+
+                # Gap listino troppo piccolo: prova il prossimo seller (non uccidere il deal)
+                if (candidate_base - price1) < 0.05:
+                    continue
                 
                 price2 = candidate_base
                 price2_landed = candidate_landed

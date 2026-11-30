@@ -1,0 +1,5 @@
+Game logos for local CardTrader Bot demo UI (fair use / trademark display).
+- logo_pokemon.png: Wikimedia Commons — Pokémon Trading Card Game logo.svg (PD-textlogo; trademark)
+- logo_magic.png: Wikimedia Commons — Magicthegathering-logo.svg (PD-textlogo; trademark)
+- logo_onepiece.png: Official ONE PIECE CARD GAME tutorial SVG (c-logo_w-en.svg) / Brandfetch fallback
+Trademarks belong to their respective owners. Not for redistribution as standalone assets.

@@ -129,11 +129,21 @@ class GameLauncher(tk.Tk):
         style.configure("Sub.TLabel", font=("Segoe UI", 10), foreground="#BAC2DE", background="#1E1E2E")
 
     def _load_logo(self, filename: str):
+        """Carica logo RGBA e lo adatta in un riquadro quadrato senza stretch."""
         path = _resolve_asset("assets", filename)
         try:
-            img = Image.open(path).convert("RGBA")
-            img = img.resize((self.LOGO_SIZE, self.LOGO_SIZE), Image.Resampling.LANCZOS)
-            photo = ImageTk.PhotoImage(img)
+            src = Image.open(path).convert("RGBA")
+            bbox = src.getbbox()
+            if bbox:
+                src = src.crop(bbox)
+            box = self.LOGO_SIZE
+            scale = min(box / max(src.width, 1), box / max(src.height, 1))
+            new_w = max(1, int(src.width * scale))
+            new_h = max(1, int(src.height * scale))
+            resized = src.resize((new_w, new_h), Image.Resampling.LANCZOS)
+            canvas = Image.new("RGBA", (box, box), (0, 0, 0, 0))
+            canvas.paste(resized, ((box - new_w) // 2, (box - new_h) // 2), resized)
+            photo = ImageTk.PhotoImage(canvas)
             self._logo_refs.append(photo)
             return photo
         except Exception as exc:
